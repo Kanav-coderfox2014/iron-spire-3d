@@ -1,0 +1,6 @@
+{
+  "name": "Iron Spire",
+  "description": "3D third-person cyber-forge arena combat game with 50 Spire Strata, Boss contracts, Rig Workshop, and real-time WebSocket multiplayer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
