@@ -361,22 +361,7 @@ export default function App() {
     }
   }, [profile]);
 
-  // Keep Lobby 3D stage synced with equipped skin/pickaxe/glider
-  useEffect(() => {
-    if (screen === 'title' && activeMode === 'exhibition') {
-      engineRef.current?.startExhibition(selectedIslandSeed, profile.loadout);
-    }
-  }, [screen, activeMode, selectedIslandSeed, profile.loadout]);
-
-  // Document dataset state for Playwright / accessibility hooks
-  useEffect(() => {
-    if (screen === 'title') document.body.dataset.state = 'title';
-    else if (outcome) document.body.dataset.state = 'gameover';
-    else if (paused) document.body.dataset.state = 'paused';
-    else document.body.dataset.state = 'playing';
-  }, [screen, paused, outcome]);
-
-  // Mount Three.js Arena3DEngine once
+  // Mount Three.js Arena3DEngine once (must run BEFORE startExhibition sync so engineRef.current is ready)
   useEffect(() => {
     const mount = canvasMountRef.current;
     if (!mount) return;
@@ -392,6 +377,21 @@ export default function App() {
       engineRef.current = null;
     };
   }, []);
+
+  // Keep Lobby 3D stage synced with equipped skin/pickaxe/glider
+  useEffect(() => {
+    if (screen === 'title' && activeMode === 'exhibition') {
+      engineRef.current?.startExhibition(selectedIslandSeed, profile.loadout);
+    }
+  }, [screen, activeMode, selectedIslandSeed, profile.loadout]);
+
+  // Document dataset state for Playwright / accessibility hooks
+  useEffect(() => {
+    if (screen === 'title') document.body.dataset.state = 'title';
+    else if (outcome) document.body.dataset.state = 'gameover';
+    else if (paused) document.body.dataset.state = 'paused';
+    else document.body.dataset.state = 'playing';
+  }, [screen, paused, outcome]);
 
   const launchMatch = useCallback(
     (
@@ -1184,7 +1184,7 @@ export default function App() {
         />
       )}
 
-      {/* First-Time Display Name Setup (Default Recruit Jonesy) */}
+      {/* First-Time Display Name Setup (Default Jonesy) */}
       {!profile.onboarded && !showSplash && (
         <OnboardingModal
           initialCallsign={profile.callsign}

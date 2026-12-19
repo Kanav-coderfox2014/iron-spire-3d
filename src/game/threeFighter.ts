@@ -156,7 +156,7 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
   hitFlashMaterials.push(skinMat);
 
   let tattooArmMat: THREE.MeshStandardMaterial | null = null;
-  if (skin.id === 'jonesy_default' || skin.id === 'stw_commando') {
+  if (skin.id === 'jonesy_default' || skin.id === 'stw_commando' || skin.id === 'midas') {
     const tattooTex = createArmTattooTexture(actualFaceSkinTone);
     textures.push(tattooTex);
     tattooArmMat = trackMat(
@@ -196,8 +196,8 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
   const goldHandMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: '#F59E0B',
-      roughness: 0.22,
-      metalness: 0.82,
+      roughness: 0.16,
+      metalness: 0.9,
     }),
   );
   hitFlashMaterials.push(goldHandMat);
@@ -205,7 +205,9 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
   const pantsMat = trackMat(
     new THREE.MeshStandardMaterial({
       color:
-        skin.id === 'jonesy_default'
+        skin.id === 'midas'
+          ? '#18181B'
+          : skin.id === 'jonesy_default'
           ? skin.secondary
           : skin.id === 'paragon_cape'
           ? skin.primary
@@ -253,7 +255,9 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
   const shoeMat = trackMat(
     new THREE.MeshStandardMaterial({
       color:
-        skin.id === 'brite_bomber'
+        skin.id === 'midas'
+          ? '#111827'
+          : skin.id === 'brite_bomber'
           ? '#EC4899'
           : skin.id === 'jonesy_default'
           ? '#3B2F26'
@@ -309,27 +313,32 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
   const chestDepth = 0.23;
   const limbRadius = 0.062;
 
-  // Pelvis & Utility Belt
+  // Pelvis & Utility Belt (Superman wears classic red briefs + golden belt)
   const pelvis = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.15, 0.155, 0.165, 16)),
-    pantsMat,
+    skin.id === 'paragon_cape' ? shoeMat : pantsMat,
   );
   pelvis.scale.set(1.06, 1, 0.78);
   pelvis.position.y = hipHeight;
   pelvis.castShadow = true;
   bodyPivot.add(pelvis);
 
-  const belt = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.154, 0.154, 0.05, 16)),
-    darkMat,
-  );
-  belt.scale.set(1.07, 1, 0.78);
-  belt.position.y = hipHeight + 0.06;
-  bodyPivot.add(belt);
+  if (!isPeely) {
+    const belt = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.158, 0.158, 0.056, 16)),
+      skin.id === 'paragon_cape' ? goldHandMat : darkMat,
+    );
+    belt.scale.set(1.09, 1, 0.8);
+    belt.position.y = hipHeight + 0.042;
+    bodyPivot.add(belt);
 
-  const beltBuckle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.062, 0.044, 0.024)), accentMat);
-  beltBuckle.position.set(0, hipHeight + 0.06, 0.122);
-  bodyPivot.add(beltBuckle);
+    const beltBuckle = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.064, 0.046, 0.026)),
+      skin.id === 'paragon_cape' ? goldHandMat : accentMat,
+    );
+    beltBuckle.position.set(0, hipHeight + 0.042, 0.126);
+    bodyPivot.add(beltBuckle);
+  }
 
   // Torso Group
   const torso = new THREE.Group();
@@ -344,17 +353,19 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
     bananaBody.castShadow = true;
     torso.add(bananaBody);
 
-    const peelFlapGeo = trackGeo(createBeveledPlateGeometry(0.11, 0.15, 0.025, 0.006));
+    const peelFlapGeo = trackGeo(createBeveledPlateGeometry(0.11, 0.16, 0.024, 0.006));
     for (let f = 0; f < 4; f++) {
       const ang = (f / 4) * Math.PI * 2 + Math.PI * 0.25;
       const flap = new THREE.Mesh(peelFlapGeo, suitMat);
-      flap.position.set(Math.sin(ang) * 0.16, 0.73, Math.cos(ang) * 0.15);
+      flap.position.set(Math.sin(ang) * 0.145, 0.92, Math.cos(ang) * 0.135);
       flap.rotation.y = ang;
-      flap.rotation.x = 0.72;
+      flap.rotation.x = 0.95;
       torso.add(flap);
     }
   } else {
     const upperTorsoMesh = new THREE.Mesh(trackGeo(createHumanTorsoGeometry()), suitMat);
+    // LatheGeometry places u=0.5 (x=128 canvas center) at -Z; rotate PI so chest emblems face +Z front
+    upperTorsoMesh.rotation.y = Math.PI;
     upperTorsoMesh.scale.set(skin.id === 'jonesy_default' || skin.id === 'paragon_cape' ? 1.12 : 1.06, 1.0, 0.76);
     upperTorsoMesh.castShadow = true;
     torso.add(upperTorsoMesh);
@@ -365,18 +376,19 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
     torso.add(collarBand);
 
     if (skin.id === 'jonesy_default') {
-      // Folded sage-green Recruit neck scarf + draped V-bib + silver dogtags
-      const scarfMat = trackMat(new THREE.MeshStandardMaterial({ color: '#9CAF82', roughness: 0.74, metalness: 0.04 }));
-      const scarfRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.11, 0.042, 10, 18)), scarfMat);
-      scarfRing.rotation.x = Math.PI / 2 + 0.16;
-      scarfRing.position.set(0, 0.568, 0.016);
-      const scarfFrontFold = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.175, 0.135, 0.056, 0.014)), scarfMat);
-      scarfFrontFold.position.set(0, 0.502, 0.128);
-      scarfFrontFold.rotation.x = -0.22;
-      const tag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.026, 0.042, 0.008)), shoeSoleMat);
-      tag.position.set(0.022, 0.42, 0.156);
+      // Tactical sage neck scarf draped smoothly in a triangular V-fold + silver dogtags
+      const scarfMat = trackMat(new THREE.MeshStandardMaterial({ color: '#95A87D', roughness: 0.72, metalness: 0.04 }));
+      const scarfRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.11, 0.038, 10, 18)), scarfMat);
+      scarfRing.rotation.x = Math.PI / 2 + 0.24;
+      scarfRing.position.set(0, 0.556, 0.024);
+      const scarfVDrape = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.105, 0.17, 4)), scarfMat);
+      scarfVDrape.scale.set(1.15, 1.0, 0.45);
+      scarfVDrape.rotation.set(0.32, Math.PI * 0.25, Math.PI);
+      scarfVDrape.position.set(0, 0.485, 0.165);
+      const tag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.026, 0.042, 0.01)), shoeSoleMat);
+      tag.position.set(0.026, 0.39, 0.176);
       tag.rotation.z = 0.14;
-      torso.add(scarfRing, scarfFrontFold, tag);
+      torso.add(scarfRing, scarfVDrape, tag);
     } else if (skin.id === 'midas') {
       // Dual golden shoulder pistol holsters under arms
       for (const s of [-1, 1] as const) {
@@ -388,7 +400,7 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
         torso.add(holster, grip);
       }
     } else if (isCrimsonArmor) {
-      // Crimson Vanguard chest armor + glowing cyan circular arc reactor core
+      // Iron Man Mark 85 sculpted chest armor + glowing cyan circular Arc Reactor + gold bezel
       const chestPlate = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.33, 0.25, 0.26, 0.022)), suitMat);
       chestPlate.position.set(0, 0.37, 0.008);
       chestPlate.castShadow = true;
@@ -399,15 +411,29 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
       arcBezel.position.set(0, 0.39, 0.152);
       torso.add(chestPlate, arcCore, arcBezel);
     } else if (skin.id === 'paragon_cape') {
-      // Paragon pentagonal chest crest + flowing crimson cape!
-      const crestPlate = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.14, 0.12, 0.028, 0.008)), goldHandMat);
-      crestPlate.position.set(0, 0.385, 0.142);
+      // Superman red-and-gold diamond S-crest + wide shoulder-draped crimson cape
       const capeMat = trackMat(new THREE.MeshStandardMaterial({ color: '#DC2626', roughness: 0.62, side: THREE.DoubleSide }));
-      const heroCape = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.38, 0.78, 0.022, 0.006)), capeMat);
-      heroCape.position.set(0, 0.16, -chestDepth * 0.66);
-      heroCape.rotation.x = 0.14;
+      const crestRim = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.152, 0.128, 0.022, 0.006)), capeMat);
+      crestRim.position.set(0, 0.39, 0.142);
+      crestRim.rotation.z = Math.PI;
+      const crestGold = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.124, 0.1, 0.024, 0.004)), goldHandMat);
+      crestGold.position.set(0, 0.39, 0.146);
+      crestGold.rotation.z = Math.PI;
+      const sTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.072, 0.015, 0.01)), capeMat);
+      sTop.position.set(0, 0.416, 0.16);
+      const sMid = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.068, 0.014, 0.01)), capeMat);
+      sMid.position.set(0, 0.392, 0.16);
+      sMid.rotation.z = -0.32;
+      const sBot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.056, 0.014, 0.01)), capeMat);
+      sBot.position.set(0, 0.368, 0.16);
+      const capeCollar = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.135, 0.026, 8, 16)), capeMat);
+      capeCollar.rotation.x = Math.PI / 2 + 0.15;
+      capeCollar.position.set(0, 0.545, -0.02);
+      const heroCape = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.44, 0.86, 0.022, 0.006)), capeMat);
+      heroCape.position.set(0, 0.12, -chestDepth * 0.68);
+      heroCape.rotation.x = 0.12;
       heroCape.castShadow = true;
-      torso.add(crestPlate, heroCape);
+      torso.add(crestRim, crestGold, sTop, sMid, sBot, capeCollar, heroCape);
     } else if (skin.id === 'azure_mystic') {
       // Gilded skull-medallion belt
       for (let m = -2; m <= 2; m++) {
@@ -451,11 +477,12 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
     headGroup.add(topCone, stem);
 
     for (const side of [-1, 1] as const) {
-      const pEye = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.024, 10, 10)), scleraMat);
+      const pEye = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.028, 12, 10)), darkMat);
+      pEye.scale.set(0.92, 1.18, 0.55);
       pEye.position.set(side * 0.048, 0.16, 0.175);
-      const pPupil = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.014, 8, 8)), darkMat);
-      pPupil.position.set(side * 0.048, 0.16, 0.194);
-      headGroup.add(pEye, pPupil);
+      const pCatch = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0065, 8, 8)), scleraMat);
+      pCatch.position.set(side * 0.048 + 0.007, 0.168, 0.19);
+      headGroup.add(pEye, pCatch);
     }
     const smile = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.036, 0.007, 6, 14, Math.PI)), darkMat);
     smile.rotation.z = Math.PI;
@@ -510,12 +537,14 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
     if (isKnight || skin.id === 'omega' || isCrimsonArmor) {
       // Visor slit / faceplate & Glowing Eyes inside Knight / Omega / Crimson Vanguard Helmet
       if (isCrimsonArmor) {
-        const faceplate = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.145, 0.16, 0.042, 0.01)), goldHandMat);
-        faceplate.position.set(0, 0.195, headRadius * 0.88);
-        headGroup.add(faceplate);
+        const faceplate = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.138, 0.155, 0.036, 0.008)), goldHandMat);
+        faceplate.position.set(0, 0.195, headRadius * 0.86);
+        const browSlot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.056, 0.014, 0.02)), suitMat);
+        browSlot.position.set(0, 0.258, headRadius * 1.01);
+        headGroup.add(faceplate, browSlot);
         for (const side of [-1, 1] as const) {
-          const gEye = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.036, 0.014, 0.025)), eyeIrisMat);
-          gEye.position.set(side * 0.038, 0.21, headRadius * 1.02);
+          const gEye = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.038, 0.015, 0.018)), eyeIrisMat);
+          gEye.position.set(side * 0.034, 0.214, headRadius * 1.09);
           gEye.rotation.z = side * -0.14;
           headGroup.add(gEye);
         }
@@ -614,14 +643,14 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
       lowerLip.position.set(0, 0.128, headRadius * 0.855);
       headGroup.add(upperLip, lowerLip);
 
-      // Cohesive Human Hair Styling (full crown + occipital back hair + tapered swept locks + temple sideburns)
+      // Cohesive Human Hair Styling (crown stops above brow line so face/eyes/ornaments stay 100% visible)
       const hairCrown = new THREE.Mesh(
-        trackGeo(new THREE.SphereGeometry(headRadius * 1.07, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.7)),
+        trackGeo(new THREE.SphereGeometry(headRadius * 1.06, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.44)),
         hairMat,
       );
-      hairCrown.scale.set(0.92, 1.05, 1.04);
-      hairCrown.position.set(0, 0.222, -0.016);
-      hairCrown.rotation.x = -0.28;
+      hairCrown.scale.set(0.92, 1.02, 1.04);
+      hairCrown.position.set(0, 0.236, -0.022);
+      hairCrown.rotation.x = -0.34;
       hairCrown.castShadow = true;
       headGroup.add(hairCrown);
 
@@ -647,31 +676,37 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
       }
 
       if (skin.id === 'jonesy_default') {
-        // Clean, organic swept-side layered blonde hair matching Image 2 (zero spiky protruding tips!)
+        // Layered swept blonde Fortnite hair matching Image 2 (full side-swept top + textured bangs)
         const hairWave = new THREE.Mesh(
-          trackGeo(new THREE.SphereGeometry(headRadius * 0.92, 16, 12)),
+          trackGeo(new THREE.SphereGeometry(headRadius * 0.96, 16, 12)),
           hairMat,
         );
-        hairWave.scale.set(1.02, 0.56, 0.94);
-        hairWave.position.set(-0.012, 0.305, 0.032);
-        hairWave.rotation.set(0.28, 0.14, 0.18);
+        hairWave.scale.set(1.04, 0.6, 0.98);
+        hairWave.position.set(-0.015, 0.305, 0.026);
+        hairWave.rotation.set(0.24, 0.12, 0.22);
         hairWave.castShadow = true;
-        const fringeSweep = new THREE.Mesh(
-          trackGeo(new THREE.CapsuleGeometry(0.026, 0.082, 6, 10)),
-          hairMat,
-        );
-        fringeSweep.scale.set(1.0, 1.0, 0.65);
-        fringeSweep.position.set(0.018, 0.288, 0.088);
-        fringeSweep.rotation.set(0.18, 0.1, Math.PI / 2 - 0.18);
-        headGroup.add(hairWave, fringeSweep);
+        const fringeA = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.024, 0.088, 6, 10)), hairMat);
+        fringeA.scale.set(1.0, 1.0, 0.68);
+        fringeA.position.set(0.016, 0.286, 0.086);
+        fringeA.rotation.set(0.2, 0.08, Math.PI / 2 - 0.24);
+        const fringeB = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.02, 0.068, 6, 10)), hairMat);
+        fringeB.scale.set(1.0, 1.0, 0.65);
+        fringeB.position.set(-0.044, 0.278, 0.08);
+        fringeB.rotation.set(0.24, -0.15, Math.PI / 2 + 0.22);
+        headGroup.add(hairWave, fringeA, fringeB);
       } else if (skin.id === 'midas' || skin.id === 'paragon_cape') {
-        // Sleek side-parted hair + diagonal facial scar for Midas
-        const quiff = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(headRadius * 0.84, 14, 10)), hairMat);
-        quiff.scale.set(0.95, 0.48, 0.92);
-        quiff.position.set(0.012, 0.302, 0.032);
+        // Sleek side-parted hair + Superman forehead S-curl + Midas eye scar
+        const quiff = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(headRadius * 0.88, 14, 10)), hairMat);
+        quiff.scale.set(0.96, 0.5, 0.94);
+        quiff.position.set(0.014, 0.304, 0.034);
         quiff.rotation.set(0.25, -0.15, -0.15);
         headGroup.add(quiff);
-        if (skin.id === 'midas') {
+        if (skin.id === 'paragon_cape') {
+          const spitCurl = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.018, 0.006, 6, 10, Math.PI * 1.25)), hairMat);
+          spitCurl.position.set(-0.016, 0.272, headRadius * 0.96);
+          spitCurl.rotation.z = 0.7;
+          headGroup.add(spitCurl);
+        } else {
           const scarMat = trackMat(new THREE.MeshStandardMaterial({ color: '#9F1239', roughness: 0.6 }));
           const scar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.006, 0.064, 0.012)), scarMat);
           scar.position.set(-0.041, 0.203, headRadius * 0.93);
@@ -679,11 +714,19 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
           headGroup.add(scar);
         }
       } else if (skin.id === 'azure_mystic') {
-        // Long flowing crimson hair cascading down back & shoulders
-        const hairCascade = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.26, 0.3, 0.11, 0.025)), hairMat);
-        hairCascade.position.set(0, 0.11, -0.095);
+        // Parted crimson locks framing face + flowing hair cascading over shoulders + gold skull ornament
+        for (const s of [-1, 1] as const) {
+          const sideLock = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.032, 0.18, 6, 10)), hairMat);
+          sideLock.position.set(s * 0.115, 0.16, 0.02);
+          sideLock.rotation.z = s * 0.14;
+          headGroup.add(sideLock);
+        }
+        const hairCascade = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.115, 0.155, 0.28, 14, 1, false, Math.PI * 0.6, Math.PI * 0.8)), hairMat);
+        hairCascade.position.set(0, 0.12, -0.025);
         hairCascade.castShadow = true;
-        headGroup.add(hairCascade);
+        const foreheadGem = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.014, 8, 8)), goldHandMat);
+        foreheadGem.position.set(0, 0.258, headRadius * 0.96);
+        headGroup.add(hairCascade, foreheadGem);
       } else if (skin.id === 'citadel_warden') {
         // White & pink baseball cap with forward visor brim
         const capCrown = new THREE.Mesh(
@@ -762,7 +805,9 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
 
   // Back Bling (`bg_none`, `bg_thrusters`, `bg_blade_rack`, `bg_cape_shroud`, `bg_valkyrie_wings`, `bg_paragon_cape`, `bg_bluglo_pack`)
   const bgDef = LOCKER_EXTRAS.find((i) => i.id === loadout.backGearId && i.category === 'backgear');
-  if (bgDef && bgDef.id !== 'bg_none') {
+  const skipDuplicateCape =
+    skin.id === 'paragon_cape' && bgDef && (bgDef.id === 'bg_paragon_cape' || bgDef.id === 'bg_cape_shroud');
+  if (bgDef && bgDef.id !== 'bg_none' && !skipDuplicateCape) {
     const bgMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: bgDef.color,
@@ -887,7 +932,7 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
 
     const upperArm = new THREE.Mesh(upperArmGeo, armMat);
     if (isRightArm && tattooArmMat) {
-      upperArm.rotation.y = Math.PI * 0.5;
+      upperArm.rotation.y = Math.PI * 0.65;
     }
     upperArm.castShadow = true;
     shoulder.add(upperArm);
@@ -910,12 +955,15 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
     forearm.position.y = -0.262;
     shoulder.add(forearm);
 
-    const elbowCap = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.044, 10, 8)), skin.id === 'midas' ? goldHandMat : armMat);
+    const elbowCap = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.044, 10, 8)),
+      skin.id === 'midas' ? (tattooArmMat ?? skinMat) : armMat,
+    );
     forearm.add(elbowCap);
 
     const lowerMat =
       skin.id === 'midas'
-        ? goldHandMat
+        ? (tattooArmMat ?? skinMat)
         : skin.id === 'azure_mystic'
         ? sleeveMat
         : fullSleeve
@@ -1184,7 +1232,7 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
       const peelKnee = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.044, 0.044, 0.022, 0.006)), hairMat);
       peelKnee.position.set(0, 0.004, 0.052);
       shin.add(peelKnee);
-    } else if (skin.id === 'jonesy_default' || skin.id === 'stw_commando' || isCrimsonArmor) {
+    } else if (skin.id === 'stw_commando' || isCrimsonArmor) {
       const padMat = isCrimsonArmor ? goldHandMat : darkMat;
       const kneePad = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.076, 0.074, 0.032, 0.012)), padMat);
       kneePad.position.set(0, 0.002, 0.05);
@@ -1556,50 +1604,97 @@ export function animateFighterRig(
     _poseTarget.rshRx = 0.95;
   } else if (pose === 'idle') {
     dampLambda = 13;
-    const bounce = Math.sin(time * 2.4);
-    const breath = Math.sin(time * 1.8);
-    _poseTarget.bpY = -0.02 + Math.abs(bounce) * 0.012;
-    _poseTarget.tRx = 0.03 + breath * 0.015;
-    _poseTarget.tRy = -0.16 + Math.sin(time * 0.9) * 0.04;
-    _poseTarget.hRx = -0.02 - breath * 0.015;
-    _poseTarget.hRy = 0.15 - Math.sin(time * 0.9) * 0.03;
-    _poseTarget.lsRx = -0.22 + breath * 0.045;
-    _poseTarget.lsRy = 0.08;
-    _poseTarget.lsRz = -0.16;
-    _poseTarget.lfRx = -0.38;
-    _poseTarget.rsRx = -0.32 - breath * 0.045;
-    _poseTarget.rsRy = -0.08;
-    _poseTarget.rsRz = 0.16;
-    _poseTarget.rfRx = -0.45;
-    _poseTarget.lhRx = -0.1;
-    _poseTarget.lhRz = -0.055;
+    const bounce = Math.sin(time * 2.1);
+    const breath = Math.sin(time * 1.7);
+    const holdingGun = rig.gunGroup.visible;
+    const holdingPickaxe = rig.pickaxeGroup.visible;
+
+    _poseTarget.bpY = -0.022 + Math.abs(bounce) * 0.009;
+    _poseTarget.tRx = 0.025 + breath * 0.014;
+    _poseTarget.hRx = -0.02 - breath * 0.012;
+
+    if (holdingGun) {
+      // Original Fortnite two-handed rifle cradle
+      _poseTarget.tRy = -0.22;
+      _poseTarget.hRy = 0.2;
+      _poseTarget.rsRx = -0.78 + breath * 0.025;
+      _poseTarget.rsRy = -0.28;
+      _poseTarget.rsRz = 0.14;
+      _poseTarget.rfRx = -0.94;
+      _poseTarget.lsRx = -0.94 + breath * 0.025;
+      _poseTarget.lsRy = 0.44;
+      _poseTarget.lsRz = -0.14;
+      _poseTarget.lfRx = -1.16;
+    } else if (holdingPickaxe) {
+      // Original Fortnite Pickaxe ready stance
+      _poseTarget.tRy = -0.18;
+      _poseTarget.hRy = 0.16;
+      _poseTarget.rsRx = -0.5 + breath * 0.03;
+      _poseTarget.rsRy = -0.18;
+      _poseTarget.rsRz = 0.22;
+      _poseTarget.rfRx = -0.88;
+      _poseTarget.lsRx = -0.18 - breath * 0.025;
+      _poseTarget.lsRy = 0.08;
+      _poseTarget.lsRz = -0.2;
+      _poseTarget.lfRx = -0.55;
+    } else {
+      // Original Fortnite Lobby contrapposto hero stance
+      _poseTarget.tRy = -0.18 + Math.sin(time * 0.7) * 0.03;
+      _poseTarget.hRy = 0.16 - Math.sin(time * 0.7) * 0.03;
+      _poseTarget.lsRx = 0.14 + breath * 0.03;
+      _poseTarget.lsRy = -0.12;
+      _poseTarget.lsRz = -0.25;
+      _poseTarget.lfRx = -0.78;
+      _poseTarget.rsRx = -0.14 - breath * 0.03;
+      _poseTarget.rsRy = 0.1;
+      _poseTarget.rsRz = 0.18;
+      _poseTarget.rfRx = -0.46;
+    }
+
+    _poseTarget.lhRx = -0.11;
+    _poseTarget.lhRz = -0.075;
     _poseTarget.lshRx = 0.16;
-    _poseTarget.rhRx = 0.1;
-    _poseTarget.rhRz = 0.055;
-    _poseTarget.rshRx = 0.14;
+    _poseTarget.rhRx = 0.09;
+    _poseTarget.rhRz = 0.075;
+    _poseTarget.rshRx = 0.09;
   } else if (pose === 'run') {
     dampLambda = 20;
     const s = Math.sin(stridePhase);
     const c = Math.cos(stridePhase);
+    const holdingGun = rig.gunGroup.visible;
+
     _poseTarget.bpY = -0.035 + Math.abs(c) * 0.055;
-    _poseTarget.tRx = 0.18;
-    _poseTarget.tRy = -s * 0.16;
-    _poseTarget.hRx = -0.1;
-    _poseTarget.hRy = s * 0.11;
+    _poseTarget.tRx = 0.2;
+    _poseTarget.tRy = holdingGun ? -0.22 - s * 0.07 : -s * 0.16;
+    _poseTarget.hRx = -0.12;
+    _poseTarget.hRy = holdingGun ? 0.2 : s * 0.11;
     _poseTarget.lhRx = s * 0.78;
-    _poseTarget.lhRz = -0.04;
+    _poseTarget.lhRz = -0.05;
     _poseTarget.lshRx = Math.max(0.12, -c * 0.92 + 0.25);
     _poseTarget.rhRx = -s * 0.78;
-    _poseTarget.rhRz = 0.04;
+    _poseTarget.rhRz = 0.05;
     _poseTarget.rshRx = Math.max(0.12, c * 0.92 + 0.25);
-    _poseTarget.lsRx = -s * 0.72 - 0.15;
-    _poseTarget.lsRy = 0.08;
-    _poseTarget.lsRz = -0.14;
-    _poseTarget.lfRx = -1.12;
-    _poseTarget.rsRx = s * 0.55 - 0.35;
-    _poseTarget.rsRy = -0.08;
-    _poseTarget.rsRz = 0.14;
-    _poseTarget.rfRx = -1.04;
+
+    if (holdingGun) {
+      // Tactical Fortnite rifle sprint across chest
+      _poseTarget.rsRx = -0.82 + s * 0.08;
+      _poseTarget.rsRy = -0.26;
+      _poseTarget.rsRz = 0.14;
+      _poseTarget.rfRx = -0.96;
+      _poseTarget.lsRx = -0.96 - s * 0.08;
+      _poseTarget.lsRy = 0.42;
+      _poseTarget.lsRz = -0.12;
+      _poseTarget.lfRx = -1.16;
+    } else {
+      _poseTarget.lsRx = -s * 0.72 - 0.15;
+      _poseTarget.lsRy = 0.08;
+      _poseTarget.lsRz = -0.16;
+      _poseTarget.lfRx = -1.12;
+      _poseTarget.rsRx = s * 0.55 - 0.35;
+      _poseTarget.rsRy = -0.08;
+      _poseTarget.rsRz = 0.16;
+      _poseTarget.rfRx = -1.04;
+    }
   } else if (pose === 'jump') {
     dampLambda = 16;
     _poseTarget.tRx = 0.12;
@@ -1645,11 +1740,11 @@ export function animateFighterRig(
     _poseTarget.hRy = 0.08;
     _poseTarget.lsRx = -1.32;
     _poseTarget.lsRy = 0.35;
-    _poseTarget.lsRz = -0.12;
+    _poseTarget.lsRz = -0.14;
     _poseTarget.lfRx = -1.62;
     _poseTarget.rsRx = -1.32;
     _poseTarget.rsRy = -0.35;
-    _poseTarget.rsRz = 0.12;
+    _poseTarget.rsRz = 0.14;
     _poseTarget.rfRx = -1.62;
     _poseTarget.lhRx = -0.26;
     _poseTarget.lhRz = -0.1;
@@ -1670,7 +1765,7 @@ export function animateFighterRig(
       _poseTarget.hRy = -0.45 * snap;
       _poseTarget.lsRx = -0.92 - 0.65 * snap;
       _poseTarget.lsRy = -0.15 * snap;
-      _poseTarget.lsRz = -0.12;
+      _poseTarget.lsRz = -0.14;
       _poseTarget.lfRx = -1.5 + 1.42 * snap;
       _poseTarget.rsRx = -0.88;
       _poseTarget.rsRy = -0.25;
@@ -1683,7 +1778,7 @@ export function animateFighterRig(
       _poseTarget.hRy = 0.58 * snap;
       _poseTarget.rsRx = -0.85 - 0.72 * snap;
       _poseTarget.rsRy = 0.18 * snap;
-      _poseTarget.rsRz = 0.12;
+      _poseTarget.rsRz = 0.14;
       _poseTarget.rfRx = -1.62 + 1.54 * snap;
       _poseTarget.lsRx = -0.95;
       _poseTarget.lsRy = 0.25;
@@ -1733,20 +1828,22 @@ export function animateFighterRig(
   } else if (pose === 'skydive') {
     dampLambda = 12;
     const sway = Math.sin(time * 4.5) * 0.08;
-    _poseTarget.bpRx = 1.12;
+    _poseTarget.bpRx = 1.24;
     _poseTarget.bpRz = sway;
-    _poseTarget.tRx = -0.22;
-    _poseTarget.hRx = -0.75;
-    _poseTarget.lsRx = -0.4;
-    _poseTarget.lsRz = -1.05;
-    _poseTarget.lfRx = -0.35;
-    _poseTarget.rsRx = -0.4;
-    _poseTarget.rsRz = 1.05;
-    _poseTarget.rfRx = -0.35;
-    _poseTarget.lhRx = 0.28;
-    _poseTarget.lhRz = -0.15;
-    _poseTarget.rhRx = 0.28;
-    _poseTarget.rhRz = 0.15;
+    _poseTarget.tRx = -0.24;
+    _poseTarget.hRx = -0.78;
+    _poseTarget.lsRx = -0.35;
+    _poseTarget.lsRz = -0.92;
+    _poseTarget.lfRx = -0.32;
+    _poseTarget.rsRx = -0.35;
+    _poseTarget.rsRz = 0.92;
+    _poseTarget.rfRx = -0.32;
+    _poseTarget.lhRx = 0.24;
+    _poseTarget.lhRz = -0.14;
+    _poseTarget.lshRx = 0.34;
+    _poseTarget.rhRx = 0.24;
+    _poseTarget.rhRz = 0.14;
+    _poseTarget.rshRx = 0.34;
   } else if (pose === 'glider') {
     dampLambda = 13;
     const bank = Math.sin(time * 2.2) * 0.07;
@@ -1755,11 +1852,11 @@ export function animateFighterRig(
     _poseTarget.tRx = 0.08;
     _poseTarget.lsRx = -2.65;
     _poseTarget.lsRy = 0.12;
-    _poseTarget.lsRz = -0.2;
+    _poseTarget.lsRz = -0.22;
     _poseTarget.lfRx = -0.35;
     _poseTarget.rsRx = -2.65;
     _poseTarget.rsRy = -0.12;
-    _poseTarget.rsRz = 0.2;
+    _poseTarget.rsRz = 0.22;
     _poseTarget.rfRx = -0.35;
     _poseTarget.lhRx = 0.22;
     _poseTarget.lhRz = -0.08;
@@ -1790,15 +1887,15 @@ export function animateFighterRig(
     dampLambda = 30;
     const p = Math.min(1, Math.max(0, actionProgress));
     const swing = p < 0.45 ? easeOutBack(p / 0.45) : Math.max(0, 1 - (p - 0.45) / 0.55);
-    _poseTarget.tRx = 0.18 * swing;
-    _poseTarget.tRy = -0.68 * swing + 0.24;
-    _poseTarget.rsRx = -2.05 + 1.95 * swing;
+    _poseTarget.tRx = 0.2 * swing;
+    _poseTarget.tRy = -0.72 * swing + 0.28;
+    _poseTarget.rsRx = -2.15 + 2.05 * swing;
     _poseTarget.rsRy = -0.25;
-    _poseTarget.rsRz = 0.35 - 0.55 * swing;
-    _poseTarget.rfRx = -0.55 - 0.35 * swing;
+    _poseTarget.rsRz = 0.38 - 0.62 * swing;
+    _poseTarget.rfRx = -0.52 - 0.4 * swing;
     _poseTarget.lsRx = -0.95;
     _poseTarget.lsRy = 0.25;
-    _poseTarget.lsRz = -0.28;
+    _poseTarget.lsRz = -0.26;
     _poseTarget.lfRx = -1.15;
   } else if (pose === 'build') {
     dampLambda = 20;
@@ -1806,94 +1903,184 @@ export function animateFighterRig(
     _poseTarget.tRy = -0.12;
     _poseTarget.lsRx = -1.05;
     _poseTarget.lsRy = 0.32;
-    _poseTarget.lsRz = -0.15;
+    _poseTarget.lsRz = -0.16;
     _poseTarget.lfRx = -1.15;
     _poseTarget.rsRx = -1.12;
     _poseTarget.rsRy = -0.28;
-    _poseTarget.rsRz = 0.15;
+    _poseTarget.rsRz = 0.16;
     _poseTarget.rfRx = -1.05;
   } else if (pose === 'emote') {
-    dampLambda = 16;
+    dampLambda = 18;
     if (emoteId === 'em_floss') {
-      const sw = Math.sin(time * 9.5);
-      const hipShift = Math.cos(time * 9.5);
-      _poseTarget.bpY = Math.abs(sw) * 0.04;
-      _poseTarget.tRx = 0.06;
-      _poseTarget.tRy = hipShift * 0.25;
-      _poseTarget.tRz = sw * 0.14;
-      _poseTarget.hRx = 0.05;
-      _poseTarget.hRy = -hipShift * 0.15;
-      _poseTarget.lsRx = sw > 0 ? -0.45 : 0.48;
-      _poseTarget.lsRy = 0.2;
-      _poseTarget.lsRz = -0.35 + sw * 0.48;
-      _poseTarget.lfRx = -0.35;
-      _poseTarget.rsRx = sw > 0 ? -0.45 : 0.48;
-      _poseTarget.rsRy = -0.2;
-      _poseTarget.rsRz = 0.35 + sw * 0.48;
-      _poseTarget.rfRx = -0.35;
-      _poseTarget.lhRx = -0.1;
-      _poseTarget.lhRz = -0.1 + hipShift * 0.1;
-      _poseTarget.rhRx = -0.1;
-      _poseTarget.rhRz = 0.1 + hipShift * 0.1;
+      const ph = time * 8.8;
+      const armAlt = Math.sin(ph);
+      const sw = Math.cos(ph);
+      _poseTarget.bpY = Math.abs(sw) * 0.035;
+      _poseTarget.tRx = 0.05;
+      _poseTarget.tRy = sw * 0.22;
+      _poseTarget.tRz = -sw * 0.14;
+      _poseTarget.hRx = 0.04;
+      _poseTarget.hRy = -sw * 0.14;
+      _poseTarget.lsRx = -0.45 * armAlt;
+      _poseTarget.lsRy = 0.18;
+      _poseTarget.lsRz = -0.32 + sw * 0.48;
+      _poseTarget.lfRx = -0.3;
+      _poseTarget.rsRx = 0.45 * armAlt;
+      _poseTarget.rsRy = -0.18;
+      _poseTarget.rsRz = 0.32 + sw * 0.48;
+      _poseTarget.rfRx = -0.3;
+      _poseTarget.lhRx = -0.08;
+      _poseTarget.lhRz = -0.1 + sw * 0.08;
+      _poseTarget.rhRx = -0.08;
+      _poseTarget.rhRz = 0.1 + sw * 0.08;
     } else if (emoteId === 'em_salute') {
       _poseTarget.bpY = 0.01;
       _poseTarget.tRx = -0.04;
-      _poseTarget.tRy = -0.1;
-      _poseTarget.hRx = -0.06;
-      _poseTarget.hRy = 0.1;
-      _poseTarget.rsRx = -1.55;
-      _poseTarget.rsRy = -0.35;
-      _poseTarget.rsRz = 0.25;
+      _poseTarget.tRy = -0.12;
+      _poseTarget.hRx = -0.05;
+      _poseTarget.hRy = 0.12;
+      _poseTarget.rsRx = -2.02;
+      _poseTarget.rsRy = -0.38;
+      _poseTarget.rsRz = 0.18;
       _poseTarget.rfRx = -1.85;
-      _poseTarget.lsRx = 0.12;
-      _poseTarget.lsRz = -0.16;
-      _poseTarget.lfRx = -0.25;
-      _poseTarget.lhRz = -0.05;
-      _poseTarget.rhRz = 0.05;
+      _poseTarget.lsRx = 0.25;
+      _poseTarget.lsRz = -0.18;
+      _poseTarget.lfRx = -0.45;
+      _poseTarget.lhRz = -0.06;
+      _poseTarget.rhRz = 0.06;
     } else if (emoteId === 'em_takel') {
-      const hop = Math.abs(Math.sin(time * 7.2));
-      const legKick = Math.sin(time * 7.2);
+      // Exact Fortnite Take The L: right hand L-salute on forehead + alternating high leg kicks
+      const kick = Math.sin(time * 7.6);
+      const hop = Math.abs(kick);
       _poseTarget.bpY = hop * 0.14;
-      _poseTarget.tRx = -0.08;
-      _poseTarget.tRy = legKick * 0.25;
-      _poseTarget.tRz = legKick * 0.08;
-      _poseTarget.lsRx = -1.65;
+      _poseTarget.tRx = -0.1;
+      _poseTarget.tRy = kick * 0.22;
+      _poseTarget.tRz = kick * 0.09;
+      _poseTarget.hRy = -kick * 0.12;
+      _poseTarget.rsRx = -2.05;
+      _poseTarget.rsRy = -0.42;
+      _poseTarget.rsRz = 0.18;
+      _poseTarget.rfRx = -1.82;
+      _poseTarget.lsRx = -0.55 + kick * 0.55;
       _poseTarget.lsRy = 0.15;
-      _poseTarget.lsRz = -0.4;
-      _poseTarget.lfRx = -0.95;
-      _poseTarget.rsRx = -1.45;
-      _poseTarget.rsRy = -0.2;
-      _poseTarget.rsRz = 0.55;
-      _poseTarget.rfRx = -0.75;
-      _poseTarget.lhRx = legKick > 0 ? -0.75 : 0.1;
+      _poseTarget.lsRz = -0.38;
+      _poseTarget.lfRx = -1.05;
+      _poseTarget.lhRx = kick > 0 ? -1.05 * kick : 0.08;
       _poseTarget.lhRz = -0.1;
-      _poseTarget.lshRx = legKick > 0 ? 0.65 : 0.15;
-      _poseTarget.rhRx = legKick < 0 ? -0.75 : 0.1;
+      _poseTarget.lshRx = kick > 0 ? 0.45 : 0.18;
+      _poseTarget.rhRx = kick < 0 ? 1.05 * kick : 0.08;
       _poseTarget.rhRz = 0.1;
-      _poseTarget.rshRx = legKick < 0 ? 0.65 : 0.15;
-    } else {
-      const beat = Math.sin(time * 6.4);
-      const half = Math.sin(time * 3.2);
-      _poseTarget.bpY = Math.abs(beat) * 0.08;
-      _poseTarget.tRx = 0.08 * beat;
-      _poseTarget.tRy = half * 0.36;
-      _poseTarget.tRz = half * 0.12;
-      _poseTarget.hRx = 0.1 * beat;
-      _poseTarget.hRy = -half * 0.2;
-      _poseTarget.lsRx = -1.2 + beat * 0.55;
-      _poseTarget.lsRy = 0.25;
-      _poseTarget.lsRz = -0.45;
-      _poseTarget.lfRx = -1.25 - beat * 0.35;
-      _poseTarget.rsRx = -1.2 - beat * 0.55;
+      _poseTarget.rshRx = kick < 0 ? 0.45 : 0.18;
+    } else if (emoteId === 'em_hero_pose') {
+      // Repulsor Charge: wide hero stance raising glowing palms forward
+      const pulse = Math.sin(time * 5.2);
+      _poseTarget.bpY = 0.04 + pulse * 0.025;
+      _poseTarget.tRx = -0.12;
+      _poseTarget.tRy = 0.08;
+      _poseTarget.lsRx = -1.35 + pulse * 0.08;
+      _poseTarget.lsRz = -0.34;
+      _poseTarget.lfRx = -0.32;
+      _poseTarget.rsRx = -1.35 - pulse * 0.08;
+      _poseTarget.rsRz = 0.34;
+      _poseTarget.rfRx = -0.32;
+      _poseTarget.lhRx = -0.12;
+      _poseTarget.lhRz = -0.16;
+      _poseTarget.rhRx = 0.12;
+      _poseTarget.rhRz = 0.16;
+    } else if (emoteId === 'em_blade_stance') {
+      // Katana Flourish: athletic guard twist & sweeping slash
+      const sw = Math.sin(time * 5.0);
+      _poseTarget.bpY = -0.05;
+      _poseTarget.tRx = 0.14;
+      _poseTarget.tRy = sw * 0.55;
+      _poseTarget.hRy = -sw * 0.35;
+      _poseTarget.rsRx = -1.2 + sw * 0.55;
       _poseTarget.rsRy = -0.25;
-      _poseTarget.rsRz = 0.45;
-      _poseTarget.rfRx = -1.25 + beat * 0.35;
-      _poseTarget.lhRx = -0.2 + beat * 0.25;
-      _poseTarget.lhRz = -0.12;
-      _poseTarget.lshRx = 0.35;
-      _poseTarget.rhRx = -0.2 - beat * 0.25;
-      _poseTarget.rhRz = 0.12;
-      _poseTarget.rshRx = 0.35;
+      _poseTarget.rsRz = 0.32;
+      _poseTarget.rfRx = -0.95;
+      _poseTarget.lsRx = -0.85 - sw * 0.3;
+      _poseTarget.lsRz = -0.28;
+      _poseTarget.lfRx = -1.2;
+      _poseTarget.lhRx = -0.32;
+      _poseTarget.lhRz = -0.14;
+      _poseTarget.lshRx = 0.42;
+      _poseTarget.rhRx = 0.25;
+      _poseTarget.rhRz = 0.14;
+      _poseTarget.rshRx = 0.28;
+    } else {
+      // Exact Fortnite "Dance Moves" (Default Dance) 4-bar 4.0s choreography loop!
+      const bar = ((time * 0.25) % 1 + 1) % 1;
+      if (bar < 0.22) {
+        // Bar 1: Step right + sharp double chest clap
+        const clap = Math.abs(Math.sin((bar / 0.22) * Math.PI * 2));
+        _poseTarget.bpY = clap * 0.05;
+        _poseTarget.tRy = 0.18;
+        _poseTarget.lsRx = -1.1;
+        _poseTarget.lsRy = 0.55 - clap * 0.35;
+        _poseTarget.lsRz = -0.16 - clap * 0.14;
+        _poseTarget.lfRx = -1.25;
+        _poseTarget.rsRx = -1.1;
+        _poseTarget.rsRy = -0.55 + clap * 0.35;
+        _poseTarget.rsRz = 0.16 + clap * 0.14;
+        _poseTarget.rfRx = -1.25;
+        _poseTarget.lhRx = -0.22 * clap;
+        _poseTarget.lhRz = -0.12;
+        _poseTarget.lshRx = 0.35 * clap;
+        _poseTarget.rhRz = 0.12;
+      } else if (bar < 0.52) {
+        // Bar 2: Side-step groove & alternating wide arm swing
+        const ph = ((bar - 0.22) / 0.3) * Math.PI * 2;
+        const sw = Math.sin(ph);
+        _poseTarget.bpY = Math.abs(Math.cos(ph)) * 0.08;
+        _poseTarget.tRx = 0.08;
+        _poseTarget.tRy = sw * 0.38;
+        _poseTarget.tRz = sw * 0.12;
+        _poseTarget.hRy = -sw * 0.22;
+        _poseTarget.lsRx = -1.05 + sw * 0.65;
+        _poseTarget.lsRz = -0.42;
+        _poseTarget.lfRx = -1.15;
+        _poseTarget.rsRx = -1.05 - sw * 0.65;
+        _poseTarget.rsRz = 0.42;
+        _poseTarget.rfRx = -1.15;
+        _poseTarget.lhRx = -0.18 + sw * 0.28;
+        _poseTarget.lhRz = -0.14;
+        _poseTarget.lshRx = 0.36;
+        _poseTarget.rhRx = -0.18 - sw * 0.28;
+        _poseTarget.rhRz = 0.14;
+        _poseTarget.rshRx = 0.36;
+      } else if (bar < 0.76) {
+        // Bar 3: Rhythmic hip pump & double elbow groove
+        const ph = ((bar - 0.52) / 0.24) * Math.PI * 2;
+        const pump = Math.sin(ph);
+        _poseTarget.bpY = Math.abs(pump) * 0.07;
+        _poseTarget.tRx = 0.06 * pump;
+        _poseTarget.tRy = -pump * 0.25;
+        _poseTarget.lsRx = -1.35 + pump * 0.4;
+        _poseTarget.lsRz = -0.48;
+        _poseTarget.lfRx = -1.45;
+        _poseTarget.rsRx = -1.35 - pump * 0.4;
+        _poseTarget.rsRz = 0.48;
+        _poseTarget.rfRx = -1.45;
+        _poseTarget.lhRz = -0.15;
+        _poseTarget.rhRz = 0.15;
+      } else {
+        // Bar 4: Iconic Fortnite overhead sky point & hip pop finish!
+        _poseTarget.bpY = 0.06;
+        _poseTarget.tRx = -0.06;
+        _poseTarget.tRy = -0.22;
+        _poseTarget.tRz = 0.1;
+        _poseTarget.hRy = 0.18;
+        _poseTarget.rsRx = -2.55;
+        _poseTarget.rsRz = 0.32;
+        _poseTarget.rfRx = -0.25;
+        _poseTarget.lsRx = -0.35;
+        _poseTarget.lsRz = -0.42;
+        _poseTarget.lfRx = -1.15;
+        _poseTarget.lhRx = -0.15;
+        _poseTarget.lhRz = -0.14;
+        _poseTarget.rhRx = 0.12;
+        _poseTarget.rhRz = 0.16;
+      }
     }
   } else if (pose === 'stun') {
     dampLambda = 24;

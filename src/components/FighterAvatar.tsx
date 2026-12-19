@@ -127,12 +127,22 @@ export const FighterAvatar: React.FC<FighterAvatarProps> = ({
         />
       )}
 
-      {/* Citadel Striker Pink Cap */}
+      {/* Superman signature spit-curl forehead lock */}
+      {skin.id === 'paragon_cape' && (
+        <path d="M31 15 Q34 19 30 21" stroke="#18181B" strokeWidth="1.8" fill="none" strokeLinecap="round" />
+      )}
+
+      {/* Mystique golden forehead skull ornament */}
+      {skin.id === 'azure_mystic' && (
+        <circle cx="32" cy="17.5" r="1.7" fill="#FACC15" />
+      )}
+
+      {/* Helsie Pink Cap */}
       {skin.id === 'citadel_warden' && (
         <path d="M20 19 C22 10, 42 10, 44 19 Z" fill="#E2E8F0" />
       )}
 
-      {/* Ramirez Vanguard Goggles */}
+      {/* Ramirez Goggles */}
       {skin.id === 'stw_commando' && (
         <rect x="22" y="13" width="20" height="4.5" rx="2" fill="#F59E0B" />
       )}
@@ -160,8 +170,17 @@ export const FighterAvatar: React.FC<FighterAvatarProps> = ({
       )}
 
       {/* Eyes */}
-      <circle cx="28" cy="23.5" r="2" fill={skin.eyeColor} />
-      <circle cx="36" cy="23.5" r="2" fill={skin.eyeColor} />
+      {skin.id === 'crimson_vanguard' ? (
+        <>
+          <rect x="25.5" y="22.3" width="4.8" height="1.9" rx="0.8" fill={skin.eyeColor} />
+          <rect x="33.7" y="22.3" width="4.8" height="1.9" rx="0.8" fill={skin.eyeColor} />
+        </>
+      ) : (
+        <>
+          <circle cx="28" cy="23.5" r="2" fill={skin.eyeColor} />
+          <circle cx="36" cy="23.5" r="2" fill={skin.eyeColor} />
+        </>
+      )}
       {skin.id === 'peely' && (
         <path d="M29 29 Q32 32 35 29" stroke="#18181B" strokeWidth="1.6" fill="none" strokeLinecap="round" />
       )}

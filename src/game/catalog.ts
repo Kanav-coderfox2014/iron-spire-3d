@@ -156,7 +156,7 @@ export const LOADING_TIPS: string[] = [
 export const SKIN_CATALOG: WholeSkinDef[] = [
   {
     id: 'jonesy_default',
-    name: 'Recruit Jonesy',
+    name: 'Jonesy',
     rarity: 'common',
     vbucksPrice: 0,
     primary: '#586647',
@@ -165,7 +165,7 @@ export const SKIN_CATALOG: WholeSkinDef[] = [
     skinTone: '#E8B38B',
     hairColor: '#E5BD4B',
     eyeColor: '#2563EB',
-    desc: 'Iconic Battle Bus recruit: olive sleeveless tank, sage neck scarf, red bicep bandana, skull tattoo & cyan wrist comm.',
+    desc: 'Original Battle Royale Recruit: olive sleeveless shirt, sage scarf, red bicep bandana, skull tattoo & cyan wrist comm.',
   },
   {
     id: 'blue_squire',
@@ -295,7 +295,7 @@ export const SKIN_CATALOG: WholeSkinDef[] = [
   },
   {
     id: 'crimson_vanguard',
-    name: 'Crimson Vanguard',
+    name: 'Iron Man',
     rarity: 'mythic',
     vbucksPrice: 2200,
     passTier: 20,
@@ -305,11 +305,11 @@ export const SKIN_CATALOG: WholeSkinDef[] = [
     skinTone: '#B91C1C',
     hairColor: '#EAB308',
     eyeColor: '#E0F2FE',
-    desc: 'Powered crimson & gold alloy suit with glowing cyan chest reactor core and repulsor gauntlets.',
+    desc: 'Mark 85 red & gold powered armor with glowing cyan Arc Reactor and palm repulsors.',
   },
   {
     id: 'paragon_cape',
-    name: 'Paragon Sentinel',
+    name: 'Superman',
     rarity: 'legendary',
     vbucksPrice: 2000,
     passTier: 16,
@@ -317,13 +317,13 @@ export const SKIN_CATALOG: WholeSkinDef[] = [
     secondary: '#DC2626',
     accent: '#FACC15',
     skinTone: '#E8B691',
-    hairColor: '#1E293B',
+    hairColor: '#18181B',
     eyeColor: '#38BDF8',
-    desc: 'Cobalt armored bodysuit with crimson crest, gold utility belt, and flowing crimson hero cape.',
+    desc: 'Man of Steel in his classic blue suit, red & gold chest shield, yellow belt, and flowing red cape.',
   },
   {
     id: 'azure_mystic',
-    name: 'Azure Mystic',
+    name: 'Mystique',
     rarity: 'epic',
     vbucksPrice: 1800,
     passTier: 12,
@@ -333,11 +333,11 @@ export const SKIN_CATALOG: WholeSkinDef[] = [
     skinTone: '#2563EB',
     hairColor: '#DC2626',
     eyeColor: '#FDE047',
-    desc: 'Cobalt-skinned shapeshifter with flowing crimson hair, sleek white armor, and gilded skull belt.',
+    desc: 'Blue-skinned shapeshifter with flowing crimson hair, sleek white dress armor, and golden skull belt.',
   },
   {
     id: 'stw_commando',
-    name: 'Ramirez Vanguard',
+    name: 'Ramirez',
     rarity: 'rare',
     vbucksPrice: 1200,
     passTier: 3,
@@ -347,11 +347,11 @@ export const SKIN_CATALOG: WholeSkinDef[] = [
     skinTone: '#D69B74',
     hairColor: '#291D16',
     eyeColor: '#451A03',
-    desc: 'Tactical black tank, camo cargo pants, brow goggles, skull tattoo, and glowing cyan waist pack.',
+    desc: 'Save the World & Chapter 1 commando in tactical black tank, camo cargos, and brow goggles.',
   },
   {
     id: 'citadel_warden',
-    name: 'Citadel Striker',
+    name: 'Helsie',
     rarity: 'epic',
     vbucksPrice: 1500,
     passTier: 7,
@@ -361,11 +361,11 @@ export const SKIN_CATALOG: WholeSkinDef[] = [
     skinTone: '#E9B994',
     hairColor: '#F472B6',
     eyeColor: '#0EA5E9',
-    desc: 'Pinstripe open-hem jacket, pink hair & cap, denim shorts, and high-top sneakers built for Citadel raids.',
+    desc: 'High Stakes Club brawler in pinstripe open jacket, pink hair & cap, denim shorts, and high-tops.',
   },
   {
     id: 'constructor_penny',
-    name: 'Forge Heavy',
+    name: 'Penny',
     rarity: 'epic',
     vbucksPrice: 1500,
     passTier: 10,
@@ -375,7 +375,7 @@ export const SKIN_CATALOG: WholeSkinDef[] = [
     skinTone: '#F1C19B',
     hairColor: '#FACC15',
     eyeColor: '#2563EB',
-    desc: 'Leather cropped flight jacket, armored pauldron, pink-tipped blonde hair, and utility belt pouches.',
+    desc: 'Save the World Constructor in cropped leather flight jacket, armored pauldron, and utility belt.',
   },
 ];
 
@@ -527,12 +527,12 @@ export const LOCKER_EXTRAS: CosmeticItemDef[] = [
 ];
 
 export const EMOTES: Array<{ id: EmoteId; name: string; rarity: RarityTier; vbucksPrice: number; desc: string }> = [
-  { id: 'em_boogie', name: 'Dance Moves', rarity: 'common', vbucksPrice: 0, desc: 'Classic Battle Royale clap & groove.' },
-  { id: 'em_floss', name: 'The Floss', rarity: 'epic', vbucksPrice: 500, desc: 'Rapid side-to-side arm swing dance.' },
-  { id: 'em_takel', name: 'Victory Hop', rarity: 'rare', vbucksPrice: 500, desc: 'High-energy celebratory bounce.' },
-  { id: 'em_salute', name: 'Respect', rarity: 'uncommon', vbucksPrice: 200, desc: 'Respectful Battle Bus salute.' },
-  { id: 'em_hero_pose', name: 'Heroic Charge', rarity: 'epic', vbucksPrice: 600, desc: 'Power-up stance raising glowing energy gauntlets.' },
-  { id: 'em_blade_stance', name: 'Citadel Salute', rarity: 'rare', vbucksPrice: 400, desc: 'Focused warrior guard spin.' },
+  { id: 'em_boogie', name: 'Dance Moves', rarity: 'common', vbucksPrice: 0, desc: 'Classic Fortnite clap, step & groove default dance.' },
+  { id: 'em_floss', name: 'The Floss', rarity: 'epic', vbucksPrice: 500, desc: 'Iconic rapid front-back hip arm swing.' },
+  { id: 'em_takel', name: 'Take The L', rarity: 'rare', vbucksPrice: 500, desc: 'Forehead L salute with alternating high-kick hop.' },
+  { id: 'em_salute', name: 'Salute', rarity: 'uncommon', vbucksPrice: 200, desc: 'Crisp Battle Bus military salute.' },
+  { id: 'em_hero_pose', name: 'Repulsor Charge', rarity: 'epic', vbucksPrice: 600, desc: 'Power-up stance raising glowing Arc repulsor gauntlets.' },
+  { id: 'em_blade_stance', name: 'Katana Flourish', rarity: 'rare', vbucksPrice: 400, desc: 'Focused warrior guard spin.' },
 ];
 
 const MONTHLY_PASS_ROTATIONS: Array<{
@@ -548,7 +548,7 @@ const MONTHLY_PASS_ROTATIONS: Array<{
 }> = [
   {
     title: 'Chapter Legends & Heroes',
-    subtitle: '24 Monthly Tiers · Squad Commandos, Midas Gold, Peely & Armored Paragons',
+    subtitle: '24 Monthly Tiers · Ramirez, Penny, Peely, Midas, Superman & Iron Man',
     themeColor: '#6D28D9',
     accentColor: '#FACC15',
     skinIds: ['stw_commando', 'blue_squire', 'citadel_warden', 'constructor_penny', 'peely', 'midas', 'paragon_cape', 'crimson_vanguard'],
@@ -559,7 +559,7 @@ const MONTHLY_PASS_ROTATIONS: Array<{
   },
   {
     title: 'Citadel & Rift Champions',
-    subtitle: '24 Monthly Tiers · Azure Mystic, Drift, Galaxy & Medieval Keep Wardens',
+    subtitle: '24 Monthly Tiers · Mystique, Drift, Galaxy, Helsie & Black Knight',
     themeColor: '#1D4ED8',
     accentColor: '#38BDF8',
     skinIds: ['brite_bomber', 'citadel_warden', 'drift', 'azure_mystic', 'raven', 'black_knight', 'omega', 'galaxy'],
@@ -569,8 +569,8 @@ const MONTHLY_PASS_ROTATIONS: Array<{
     emoteIds: ['em_blade_stance', 'em_takel'],
   },
   {
-    title: 'Golden Empire & Storm Forged',
-    subtitle: '24 Monthly Tiers · Midas Touch, Heavy Constructors, Omega & Vanguard Armor',
+    title: 'Golden Empire & Nexus War',
+    subtitle: '24 Monthly Tiers · Midas, Peely, Mystique, Superman & Iron Man',
     themeColor: '#B45309',
     accentColor: '#FDE047',
     skinIds: ['constructor_penny', 'stw_commando', 'peely', 'midas', 'azure_mystic', 'paragon_cape', 'black_knight', 'crimson_vanguard'],

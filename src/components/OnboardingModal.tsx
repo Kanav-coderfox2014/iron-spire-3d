@@ -69,7 +69,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 Choose Your Display Name
               </h2>
               <p className="mt-2 text-xs sm:text-sm text-sky-200/90 leading-relaxed">
-                Every player drops onto the Island as Recruit Jonesy with a Pickaxe. Unlock full Skins and Pickaxes in the Battle Pass or Item Shop.
+                Every player drops onto the Island as Jonesy with a Pickaxe. Unlock full Skins and Pickaxes in the Battle Pass or Item Shop.
               </p>
 
               <div className="mt-5">

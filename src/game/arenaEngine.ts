@@ -444,6 +444,7 @@ export class Arena3DEngine {
   private rmbDownAt = 0;
   private lobbyEmoteActive = false;
   private lobbyEmoteId: EmoteId = 'em_boogie';
+  private lobbyEmoteElapsed = 0;
   private matchEmoteTimer = 0;
   private activeLlamaIds = new Set<string>();
   private activeBarrelIds = new Set<string>();
@@ -853,8 +854,10 @@ export class Arena3DEngine {
       if (emoteId && emoteId !== this.lobbyEmoteId) {
         this.lobbyEmoteId = emoteId;
         this.lobbyEmoteActive = true;
+        this.lobbyEmoteElapsed = 0;
       } else {
         this.lobbyEmoteActive = !this.lobbyEmoteActive;
+        if (this.lobbyEmoteActive) this.lobbyEmoteElapsed = 0;
       }
       soundEngine.playClick();
       return;
@@ -862,7 +865,7 @@ export class Arena3DEngine {
     const local = this.getLocalFighter();
     if (local && local.skyPhase === 'ground' && local.hp > 0) {
       if (emoteId) local.loadout = { ...local.loadout, emoteId };
-      this.matchEmoteTimer = this.matchEmoteTimer > 0 ? 0 : 4.2;
+      this.matchEmoteTimer = this.matchEmoteTimer > 0 ? 0 : 4.0;
       soundEngine.playClick();
     }
   }
@@ -1665,15 +1668,16 @@ export class Arena3DEngine {
     if (this.mode === 'exhibition') {
       const hero = this.getLocalFighter();
       if (hero) {
+        if (this.lobbyEmoteActive) this.lobbyEmoteElapsed += dt;
         hero.rig.setActiveTool('heal');
         hero.rig.root.position.set(hero.x, hero.y, hero.z);
         hero.rig.root.rotation.y = this.lobbyEmoteActive
-          ? Math.sin(this.elapsed * 0.85) * 0.24
+          ? Math.sin(this.lobbyEmoteElapsed * 0.9) * 0.22
           : Math.sin(this.elapsed * 0.55) * 0.14;
         animateFighterRig(
           hero.rig,
           this.lobbyEmoteActive ? 'emote' : 'idle',
-          this.elapsed,
+          this.lobbyEmoteActive ? this.lobbyEmoteElapsed : this.elapsed,
           0,
           0,
           0,
@@ -2280,6 +2284,7 @@ export class Arena3DEngine {
     } else if (!f.grounded) {
       f.pose = 'jump';
     } else if (hSpeed > 0.7) {
+      if (f.isLocalPlayer && this.matchEmoteTimer > 0) this.matchEmoteTimer = 0;
       f.pose = 'run';
       f.stridePhase += hSpeed * dt * (f.sprinting ? 1.85 : 1.45);
     } else if (f.isLocalPlayer && this.matchEmoteTimer > 0) {
@@ -2289,12 +2294,12 @@ export class Arena3DEngine {
     }
 
     // Visual hand tool sync
-    if (f.buildMode) {
+    if (f.pose === 'emote' || f.healing) {
+      f.rig.setActiveTool('heal', f.gunId, f.gunRarity);
+    } else if (f.buildMode) {
       f.rig.setActiveTool('build', f.gunId, f.gunRarity);
     } else if (f.activeSlot === 0 || !f.gunId) {
       f.rig.setActiveTool('pickaxe', f.gunId, f.gunRarity);
-    } else if (f.healing) {
-      f.rig.setActiveTool('heal', f.gunId, f.gunRarity);
     } else {
       f.rig.setActiveTool('gun', f.gunId, f.gunRarity);
     }
@@ -2304,10 +2309,14 @@ export class Arena3DEngine {
     f.rig.root.rotation.y += yawDiff * (1 - Math.exp(-16 * dt));
 
     const actionProgress = f.actionDuration > 0 ? 1 - f.actionTimer / f.actionDuration : 0;
+    const animTime =
+      f.pose === 'emote' && f.isLocalPlayer && this.matchEmoteTimer > 0
+        ? Math.max(0, 4.0 - this.matchEmoteTimer)
+        : this.elapsed;
     animateFighterRig(
       f.rig,
       f.pose,
-      this.elapsed,
+      animTime,
       f.stridePhase,
       actionProgress,
       f.attackIndex,
