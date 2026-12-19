@@ -1,103 +1,1820 @@
 import {
-  ARMOR_SETS,
+  BATTLE_PASS_TIERS,
   DEFAULT_LOADOUT,
-  RIG_MODULES,
-  STRATA,
+  GUN_CATALOG,
+  ISLAND_POIS,
+  RARITY_COLORS,
+  SKIN_CATALOG,
 } from './catalog';
 import {
-  ArenaHazardZone,
+  ArenaBuilding,
   ArenaLayout,
-  ArenaPlatform,
-  ArenaPortal,
+  BuildShape,
+  ChatMessage,
+  ChestSpawn,
   CombatHeuristics,
   FighterLoadout,
+  FriendRecord,
   GiftItem,
+  GunDef,
+  GunId,
+  HarvestNode,
+  HealItemId,
+  HotbarItem,
+  HotbarSlot,
+  LobbyPlayMode,
+  LootSpawn,
+  MatchMode,
+  MatchParticipant,
+  MaterialType,
   PlayerProfile,
+  RarityTier,
+  SkinId,
+  TerrainMountain,
+  WallSegmentAABB,
 } from './types';
 
-export const ARMOR_SHATTER_THRESHOLD = 0.35;
+export const OPEN_WORLD_RADIUS = 185;
+export const COMPACT_ISLAND_RADIUS = 104;
+export const LASER_START_RADIUS = 178;
+export const COMPACT_LASER_START_RADIUS = 96;
+export const LASER_MIN_RADIUS = 8;
+export const LASER_SHRINK_PER_SEC = 0.72;
+export const COMPACT_LASER_SHRINK_PER_SEC = 0.56;
 
-export function calculateDoubleDownMultiplier(streak: number): number {
-  const clamped = Math.max(0, Math.min(3, Math.floor(streak)));
-  return Math.pow(2, clamped); // 1x, 2x, 4x, 8x
+export const LOBBY_PLAYABLE_MODES: ReadonlyArray<{
+  id: LobbyPlayMode;
+  title: string;
+  badge: string;
+  players: string;
+  desc: string;
+}> = [
+  {
+    id: 'battle_royale',
+    title: 'BATTLE ROYALE',
+    badge: 'CLASSIC',
+    players: '12 PLAYERS · SOLO',
+    desc: 'Drop from the Battle Bus with only a Pickaxe. Loot chests, harvest mats, build forts, and outlast everyone.',
+  },
+  {
+    id: 'zero_build',
+    title: 'ZERO BUILD',
+    badge: 'NO BUILDING',
+    players: '12 PLAYERS · TACTICAL',
+    desc: 'Pure gunplay, tactical sprint, sliding, and mountain positioning with all player building disabled.',
+  },
+  {
+    id: 'reload',
+    title: 'RELOAD',
+    badge: 'REBOOT ACTIVE',
+    players: 'FAST ACTION · COMPACT',
+    desc: 'Tighter island showdown where automatic sky-drop Reboots respawn you until the late-game Storm locks!',
+  },
+  {
+    id: 'tutorial',
+    title: 'TRAINING ISLAND',
+    badge: 'PRACTICE',
+    players: 'SOLO + BOT',
+    desc: 'Practice harvesting trees, opening chests, Fortnite 4-piece building, Shields, and target shooting.',
+  },
+];
+
+export function getGunDef(gunId?: GunId | string | null): GunDef {
+  return GUN_CATALOG.find((g) => g.id === gunId) ?? GUN_CATALOG[0];
 }
 
-export function calculateBossEmeraldReward(stratumId: number): number {
-  const clamped = Math.max(1, Math.min(50, Math.floor(stratumId)));
-  return 25 + clamped * 15 + (clamped === 50 ? 60 : 0);
+export function normalizeSkinId(skinId?: string | null): SkinId {
+  const found = SKIN_CATALOG.find((s) => s.id === skinId);
+  return found ? found.id : 'jonesy_default';
 }
 
-export function calculateSpireRank(highestClearedStratum: number): number {
-  const cleared = Math.max(0, Math.min(50, Math.floor(highestClearedStratum)));
-  if (cleared >= 50) return 1;
-  return Math.max(2, 500 - cleared * 10);
+export function sanitizeLoadout(raw?: Partial<FighterLoadout> | null): FighterLoadout {
+  return {
+    skinId: normalizeSkinId(raw?.skinId),
+    pickaxeId: raw?.pickaxeId ?? DEFAULT_LOADOUT.pickaxeId,
+    gliderId: raw?.gliderId ?? DEFAULT_LOADOUT.gliderId,
+    backGearId: raw?.backGearId ?? DEFAULT_LOADOUT.backGearId,
+    auraId: raw?.auraId ?? DEFAULT_LOADOUT.auraId,
+    emoteId: raw?.emoteId ?? DEFAULT_LOADOUT.emoteId,
+  };
+}
+
+/**
+ * Every Fortnite match begins empty-handed: ONLY Slot [1] (Pickaxe) is populated; Slots [2..6] are empty.
+ */
+export function createEmptyStarterHotbar(
+  pickaxeName = 'Default Pickaxe',
+  pickaxeRarity: RarityTier = 'common',
+): HotbarItem[] {
+  const emptySlots: HotbarSlot[] = [1, 2, 3, 4, 5];
+  return [
+    {
+      slot: 0,
+      kind: 'pickaxe',
+      name: pickaxeName,
+      rarity: pickaxeRarity,
+    },
+    ...emptySlots.map((slot) => ({
+      slot,
+      kind: 'empty' as const,
+      name: 'Empty',
+      rarity: 'common' as const,
+    })),
+  ];
+}
+
+export function createStartingCombatState() {
+  return {
+    hp: 100,
+    maxHp: 100,
+    shield: 0,
+    maxShield: 100,
+    activeSlot: 0 as HotbarSlot,
+    gunId: null as GunId | null,
+    secondaryGunId: null as GunId | null,
+    magAmmo: 0,
+    reserveAmmo: 0,
+    grapplerCharges: 0,
+    bunkerCharges: 0,
+    miniShields: 0,
+    bigShields: 0,
+    bandages: 0,
+    medkits: 0,
+    chugSplashes: 0,
+    healRocks: 0,
+    materials: { wood: 0, brick: 0, metal: 0 },
+  };
+}
+
+/**
+ * Determines whether Reload mode automatic sky-drop Reboots are still active
+ * (reboots stay active until endgame ring or fewer than 2 remaining reboots).
+ */
+export function computeReloadRebootState(params: {
+  mode: MatchMode;
+  laserRadius: number;
+  rebootsRemaining: number;
+  stormPhase: number;
+}): { rebootsActive: boolean } {
+  if (params.mode !== 'reload') return { rebootsActive: false };
+  const inEndgame = params.stormPhase >= 3 || params.laserRadius <= 34;
+  return { rebootsActive: !inEndgame && params.rebootsRemaining > 0 };
+}
+
+export function getBattlePassClaimKey(seasonId: string, tierNumber: number): string {
+  return `${seasonId}:${tierNumber}`;
+}
+
+export function canClaimBattlePassTier(
+  tierNumber: number,
+  accountLevel: number,
+  claimedTiersOrKeys: ReadonlyArray<number | string>,
+  seasonId?: string,
+  tiersList: ReadonlyArray<{ tier: number; requiredLevel: number }> = BATTLE_PASS_TIERS,
+): boolean {
+  const def = tiersList.find((t) => t.tier === tierNumber);
+  if (!def) return false;
+  if (seasonId) {
+    const key = getBattlePassClaimKey(seasonId, tierNumber);
+    if (claimedTiersOrKeys.includes(key)) return false;
+  } else if (claimedTiersOrKeys.includes(tierNumber)) {
+    return false;
+  }
+  return accountLevel >= def.requiredLevel;
+}
+
+export function computeNextLaserRadius(
+  currentRadius: number,
+  shrinkPerSec = LASER_SHRINK_PER_SEC,
+  minRadius = LASER_MIN_RADIUS,
+  dt = 1,
+): number {
+  return Math.max(minRadius, currentRadius - Math.max(0, shrinkPerSec) * Math.max(0, dt));
+}
+
+export function performMagReload(
+  magAmmo: number,
+  reserveAmmo: number,
+  magSize = 10,
+): { magAmmo: number; reserveAmmo: number; reloaded: boolean } {
+  const safeMag = Math.max(0, Math.floor(magAmmo));
+  const safeReserve = Math.max(0, Math.floor(reserveAmmo));
+  const needed = Math.max(0, magSize - safeMag);
+  if (needed === 0 || safeReserve === 0) {
+    return { magAmmo: safeMag, reserveAmmo: safeReserve, reloaded: false };
+  }
+  const take = Math.min(needed, safeReserve);
+  return {
+    magAmmo: safeMag + take,
+    reserveAmmo: safeReserve - take,
+    reloaded: true,
+  };
+}
+
+export function getHealConfig(itemId: HealItemId): {
+  label: string;
+  healAmount: number;
+  channelSeconds: number;
+} {
+  switch (itemId) {
+    case 'mini_shield':
+      return { label: 'Mini Shield', healAmount: 25, channelSeconds: 1.35 };
+    case 'big_shield':
+      return { label: 'Shield Potion', healAmount: 50, channelSeconds: 2.5 };
+    case 'medkit':
+      return { label: 'Medkit', healAmount: 100, channelSeconds: 3.1 };
+    case 'chug_splash':
+      return { label: 'Chug Splash', healAmount: 20, channelSeconds: 0.65 };
+    case 'bandage':
+      return { label: 'Bandage', healAmount: 15, channelSeconds: 1.1 };
+    case 'heal_rock':
+    default:
+      return { label: 'Slurp Berry', healAmount: 15, channelSeconds: 1.8 };
+  }
+}
+
+export function applyHealConsumable(
+  itemId: HealItemId,
+  hp: number,
+  maxHp: number,
+): number {
+  const cfg = getHealConfig(itemId);
+  return Math.min(maxHp, Math.max(0, hp) + cfg.healAmount);
+}
+
+/**
+ * Fortnite damage distribution: gunfire & pickaxe strike Shield first before HP;
+ * Storm damage bypasses Shield and drains green HP directly.
+ */
+export function applyShieldAndHpDamage(
+  hp: number,
+  shield: number,
+  damage: number,
+  bypassShield = false,
+): {
+  hp: number;
+  shield: number;
+  shieldDamage: number;
+  hpDamage: number;
+  shieldBroken: boolean;
+} {
+  const safeHp = Math.max(0, hp);
+  const safeShield = Math.max(0, shield);
+  const rawDmg = Math.max(0, damage);
+  if (bypassShield || safeShield <= 0) {
+    const hpDamage = Math.min(safeHp, rawDmg);
+    return {
+      hp: Math.max(0, safeHp - rawDmg),
+      shield: safeShield,
+      shieldDamage: 0,
+      hpDamage,
+      shieldBroken: false,
+    };
+  }
+  const shieldDamage = Math.min(safeShield, rawDmg);
+  const nextShield = Math.max(0, safeShield - shieldDamage);
+  const spillover = Math.max(0, rawDmg - shieldDamage);
+  const hpDamage = Math.min(safeHp, spillover);
+  return {
+    hp: Math.max(0, safeHp - spillover),
+    shield: nextShield,
+    shieldDamage,
+    hpDamage,
+    shieldBroken: safeShield > 0 && nextShield === 0,
+  };
+}
+
+export function applyFortniteConsumable(
+  itemId: HealItemId,
+  hp: number,
+  shield: number,
+  maxHp = 100,
+  maxShield = 100,
+): { hp: number; shield: number; applied: boolean; label: string } {
+  const safeHp = Math.max(0, Math.min(maxHp, hp));
+  const safeShield = Math.max(0, Math.min(maxShield, shield));
+  switch (itemId) {
+    case 'mini_shield': {
+      const cap = Math.min(maxShield, 50);
+      if (safeShield >= cap) {
+        return { hp: safeHp, shield: safeShield, applied: false, label: 'Mini Shield (50 Cap)' };
+      }
+      return {
+        hp: safeHp,
+        shield: Math.min(cap, safeShield + 25),
+        applied: true,
+        label: 'Mini Shield +25',
+      };
+    }
+    case 'big_shield': {
+      if (safeShield >= maxShield) {
+        return { hp: safeHp, shield: safeShield, applied: false, label: 'Shield Full' };
+      }
+      return {
+        hp: safeHp,
+        shield: Math.min(maxShield, safeShield + 50),
+        applied: true,
+        label: 'Shield Potion +50',
+      };
+    }
+    case 'bandage': {
+      const cap = Math.min(maxHp, 75);
+      if (safeHp >= cap) {
+        return { hp: safeHp, shield: safeShield, applied: false, label: 'Bandage (75 HP Cap)' };
+      }
+      return {
+        hp: Math.min(cap, safeHp + 15),
+        shield: safeShield,
+        applied: true,
+        label: 'Bandage +15',
+      };
+    }
+    case 'medkit': {
+      if (safeHp >= maxHp) {
+        return { hp: safeHp, shield: safeShield, applied: false, label: 'HP Full' };
+      }
+      return {
+        hp: maxHp,
+        shield: safeShield,
+        applied: true,
+        label: 'Medkit Full HP',
+      };
+    }
+    case 'chug_splash': {
+      if (safeHp >= maxHp && safeShield >= maxShield) {
+        return { hp: safeHp, shield: safeShield, applied: false, label: 'Chug Splash (Full)' };
+      }
+      const hpNeed = Math.max(0, maxHp - safeHp);
+      const hpGain = Math.min(20, hpNeed);
+      const overflow = 20 - hpGain;
+      return {
+        hp: safeHp + hpGain,
+        shield: Math.min(maxShield, safeShield + overflow),
+        applied: true,
+        label: 'Chug Splash +20',
+      };
+    }
+    case 'heal_rock':
+    default: {
+      if (safeHp >= maxHp) {
+        return { hp: safeHp, shield: safeShield, applied: false, label: 'HP Full' };
+      }
+      return {
+        hp: Math.min(maxHp, safeHp + 15),
+        shield: safeShield,
+        applied: true,
+        label: 'Slurp +15',
+      };
+    }
+  }
+}
+
+export function getRarityMultiplier(rarity: RarityTier = 'common'): number {
+  switch (rarity) {
+    case 'uncommon':
+      return 1.08;
+    case 'rare':
+      return 1.16;
+    case 'epic':
+      return 1.25;
+    case 'legendary':
+      return 1.35;
+    case 'mythic':
+      return 1.45;
+    case 'common':
+    default:
+      return 1.0;
+  }
+}
+
+export function getBuildMaterialStats(material: MaterialType = 'wood'): {
+  maxHp: number;
+  label: string;
+  color: string;
+} {
+  switch (material) {
+    case 'brick':
+      return { maxHp: 260, label: 'Brick', color: '#B45309' };
+    case 'metal':
+      return { maxHp: 400, label: 'Metal', color: '#64748B' };
+    case 'wood':
+    default:
+      return { maxHp: 150, label: 'Wood', color: '#D97706' };
+  }
+}
+
+export const FORTNITE_GRID_SIZE = 4.0;
+export const FORTNITE_WALL_HEIGHT = 3.2;
+
+export function snapToBuildGrid(
+  px: number,
+  py: number,
+  pz: number,
+  aimYaw: number,
+  shape: BuildShape,
+  groundY = py,
+): {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  width: number;
+  height: number;
+  depth: number;
+} {
+  const cardinalYaw = Math.round(aimYaw / (Math.PI * 0.5)) * (Math.PI * 0.5);
+  const fwdX = Math.sin(cardinalYaw);
+  const fwdZ = Math.cos(cardinalYaw);
+  const reach = shape === 'wall' ? 3.2 : 3.6;
+  const rawX = px + fwdX * reach;
+  const rawZ = pz + fwdZ * reach;
+  const gridX = Math.round(rawX / FORTNITE_GRID_SIZE) * FORTNITE_GRID_SIZE;
+  const gridZ = Math.round(rawZ / FORTNITE_GRID_SIZE) * FORTNITE_GRID_SIZE;
+  const baseCellY = Math.max(groundY, Math.floor(py / FORTNITE_WALL_HEIGHT) * FORTNITE_WALL_HEIGHT);
+  const snappedY = Math.abs(py - groundY) < 1.2 ? groundY : baseCellY;
+
+  if (shape === 'wall') {
+    const edgeX = gridX - fwdX * (FORTNITE_GRID_SIZE * 0.5);
+    const edgeZ = gridZ - fwdZ * (FORTNITE_GRID_SIZE * 0.5);
+    return {
+      x: Math.abs(edgeX - px) + Math.abs(edgeZ - pz) < 1.5 ? gridX + fwdX * (FORTNITE_GRID_SIZE * 0.5) : edgeX,
+      y: snappedY,
+      z: Math.abs(edgeX - px) + Math.abs(edgeZ - pz) < 1.5 ? gridZ + fwdZ * (FORTNITE_GRID_SIZE * 0.5) : edgeZ,
+      yaw: cardinalYaw,
+      width: FORTNITE_GRID_SIZE,
+      height: FORTNITE_WALL_HEIGHT,
+      depth: 0.42,
+    };
+  }
+  if (shape === 'floor') {
+    return {
+      x: gridX,
+      y: Math.max(groundY + 0.04, py),
+      z: gridZ,
+      yaw: cardinalYaw,
+      width: FORTNITE_GRID_SIZE,
+      height: 0.28,
+      depth: FORTNITE_GRID_SIZE,
+    };
+  }
+  if (shape === 'cone') {
+    return {
+      x: gridX,
+      y: snappedY,
+      z: gridZ,
+      yaw: cardinalYaw,
+      width: FORTNITE_GRID_SIZE,
+      height: 2.3,
+      depth: FORTNITE_GRID_SIZE,
+    };
+  }
+  return {
+    x: gridX,
+    y: snappedY,
+    z: gridZ,
+    yaw: cardinalYaw,
+    width: FORTNITE_GRID_SIZE,
+    height: FORTNITE_WALL_HEIGHT,
+    depth: FORTNITE_GRID_SIZE,
+  };
+}
+
+export function computeBattleBusPose(
+  progress: number,
+  islandRadius = OPEN_WORLD_RADIUS,
+): { x: number; y: number; z: number; yaw: number } {
+  const t = Math.max(0, Math.min(1, progress));
+  const span = islandRadius * 0.88;
+  const startX = -span * 0.82;
+  const startZ = -span * 0.72;
+  const endX = span * 0.82;
+  const endZ = span * 0.72;
+  const x = startX + (endX - startX) * t;
+  const z = startZ + (endZ - startZ) * t;
+  const yaw = Math.atan2(endX - startX, endZ - startZ);
+  return { x, y: 66, z, yaw };
+}
+
+export function computeStormPhase(
+  phase: number,
+  islandRadius = OPEN_WORLD_RADIUS,
+): {
+  phase: number;
+  startRadius: number;
+  minRadius: number;
+  shrinkPerSec: number;
+  centerX: number;
+  centerZ: number;
+  damagePerSec: number;
+  phaseDurationSec: number;
+  xpBonus: number;
+} {
+  const w = Math.max(1, Math.floor(phase));
+  const maxSafe = Math.max(48, islandRadius - 12);
+  const startRadius = Math.max(36, Math.round(maxSafe * Math.pow(0.84, Math.min(5, w - 1))));
+  const minRadius = Math.max(10, Math.round(startRadius * 0.24));
+  const phaseDurationSec = Math.max(36, 62 - (w - 1) * 4);
+  const shrinkPerSec = Number(((startRadius - minRadius) / phaseDurationSec).toFixed(2));
+  const angle = w * 1.95;
+  const offsetDist = w === 1 ? 0 : Math.min(islandRadius * 0.34, 18 + w * 7);
+  return {
+    phase: w,
+    startRadius,
+    minRadius,
+    shrinkPerSec,
+    centerX: Math.round(Math.cos(angle) * offsetDist),
+    centerZ: Math.round(Math.sin(angle) * offsetDist),
+    damagePerSec: 2 + (w - 1) * 1.5,
+    phaseDurationSec,
+    xpBonus: 200 + w * 100,
+  };
+}
+
+export function xpRequiredForLevel(level: number): number {
+  const safeLvl = Math.max(1, Math.floor(level));
+  return 1500 + (safeLvl - 1) * 350;
+}
+
+export function calculateLevelFromXp(xp: number): {
+  level: number;
+  xpIntoLevel: number;
+  xpNeededForNext: number;
+  progressPct: number;
+} {
+  let remaining = Math.max(0, Math.floor(xp));
+  let level = 1;
+  while (level < 200) {
+    const need = xpRequiredForLevel(level);
+    if (remaining < need) {
+      return {
+        level,
+        xpIntoLevel: remaining,
+        xpNeededForNext: need,
+        progressPct: Math.round((remaining / need) * 100),
+      };
+    }
+    remaining -= need;
+    level += 1;
+  }
+  const capNeed = xpRequiredForLevel(level);
+  return { level, xpIntoLevel: capNeed, xpNeededForNext: capNeed, progressPct: 100 };
+}
+
+export function getRarityColorHex(rarity: RarityTier = 'common'): string {
+  return RARITY_COLORS[rarity]?.hex ?? '#9CA3AF';
 }
 
 export interface ComputedFighterStats {
   maxHp: number;
-  baseHp: number;
-  armorHp: number;
   speed: number;
   jumpForce: number;
-  lightDamage: number;
-  heavyDamage: number;
-  parryWindow: number;
-  dashCooldown: number;
-  dashImpulse: number;
+  pickaxeDamage: number;
   staminaRegen: number;
-  knockbackResist: number;
 }
 
-export function computeFighterStats(loadout: FighterLoadout): ComputedFighterStats {
-  const rig = RIG_MODULES.find((r) => r.id === loadout.rigId) ?? RIG_MODULES[0];
-  const armor = ARMOR_SETS.find((a) => a.id === loadout.armorId) ?? ARMOR_SETS[0];
-
-  const cog = Math.max(-1, Math.min(1, loadout.sliders?.centerOfGravity ?? 0));
-  const mass = Math.max(-1, Math.min(1, loadout.sliders?.limbMass ?? 0));
-  const dashSlider = Math.max(-1, Math.min(1, loadout.sliders?.dashImpulse ?? 0));
-
-  const baseHp = 100 + rig.hpBonus;
-  const armorHp = armor.bonusHp;
-  const maxHp = Math.max(70, baseHp + armorHp);
-
-  const speed = 8.6 * rig.speedMult * (1 - mass * 0.06);
-  const jumpForce = 12.6 * rig.jumpMult * (1 - cog * 0.06);
-  const lightDamage = Math.round(12 * rig.damageMult * (1 + mass * 0.09));
-  const heavyDamage = Math.round(23 * rig.damageMult * (1 + mass * 0.12));
-  const parryWindow = 0.42 * rig.parryWindowMult;
-  const dashCooldown = 1.25 * rig.dashCooldownMult * (1 + dashSlider * 0.12);
-  const dashImpulse = 17.5 * (1 + dashSlider * 0.18);
-  const staminaRegen = 22 * rig.staminaRegenMult;
-  const knockbackResist = 1 + armor.plateDensity * 0.35 + Math.max(0, cog) * 0.15;
-
+export function computeFighterStats(_loadout?: FighterLoadout): ComputedFighterStats {
+  // Authentic Fortnite: uniform competitive hitpoints & movement speed across all outfits (no pay-to-win stats)
   return {
-    maxHp,
-    baseHp,
-    armorHp,
-    speed,
-    jumpForce,
-    lightDamage,
-    heavyDamage,
-    parryWindow,
-    dashCooldown,
-    dashImpulse,
-    staminaRegen,
-    knockbackResist,
+    maxHp: 100,
+    speed: 9.6,
+    jumpForce: 13.8,
+    pickaxeDamage: 20,
+    staminaRegen: 22,
   };
 }
 
-export function isArmorShattered(hp: number, maxHp: number, armorHp: number): boolean {
-  if (armorHp <= 0 || maxHp <= 0) return false;
-  return hp / maxHp < ARMOR_SHATTER_THRESHOLD;
+interface BuildingAnchor {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  h: number;
+  floors: number;
+  roofColor: string;
+  wallColor: string;
+  doorAxis: 'ns' | 'ew';
+  accent: string;
+}
+
+const FULL_BUILDING_ANCHORS: BuildingAnchor[] = [
+  { id: 'bldg_north_outpost', name: 'Sakura Citadel', x: 0, z: -96, w: 22, d: 18, h: 6.4, floors: 2, roofColor: '#EC4899', wallColor: '#F1F5F9', doorAxis: 'ns', accent: '#F472B6' },
+  { id: 'bldg_south_barn', name: 'Retail Row Depot', x: 0, z: 90, w: 22, d: 18, h: 5.8, floors: 1, roofColor: '#DC2626', wallColor: '#FDE68A', doorAxis: 'ns', accent: '#38BDF8' },
+  { id: 'bldg_west_lodge', name: 'Pleasant Park House', x: -76, z: -56, w: 19, d: 18, h: 6.0, floors: 2, roofColor: '#2563EB', wallColor: '#F8FAFC', doorAxis: 'ew', accent: '#4ADE80' },
+  { id: 'bldg_east_depot', name: 'Retail Mega Mall', x: 76, z: 58, w: 21, d: 18, h: 6.2, floors: 2, roofColor: '#F59E0B', wallColor: '#E2E8F0', doorAxis: 'ew', accent: '#F97316' },
+  { id: 'bldg_nw_cabin', name: 'Sandy Shores Villa', x: -72, z: 64, w: 18, d: 16, h: 5.6, floors: 1, roofColor: '#EA580C', wallColor: '#FEF3C7', doorAxis: 'ew', accent: '#F59E0B' },
+  { id: 'bldg_se_bunker', name: 'Loot Lake Boathouse', x: 68, z: -56, w: 20, d: 18, h: 5.8, floors: 1, roofColor: '#0284C7', wallColor: '#E0F2FE', doorAxis: 'ew', accent: '#38BDF8' },
+  { id: 'bldg_center_ruin', name: 'Tilted Clock Tower', x: 0, z: 0, w: 24, d: 20, h: 7.4, floors: 3, roofColor: '#1E3A8A', wallColor: '#CBD5E1', doorAxis: 'ns', accent: '#60A5FA' },
+  { id: 'bldg_far_station', name: 'Salty Brick Manor', x: -120, z: 4, w: 19, d: 17, h: 5.8, floors: 2, roofColor: '#991B1B', wallColor: '#FCA5A5', doorAxis: 'ew', accent: '#A855F7' },
+  { id: 'bldg_east_station', name: 'Greasy Grove Diner', x: 120, z: -4, w: 19, d: 17, h: 5.8, floors: 1, roofColor: '#059669', wallColor: '#ECFDF5', doorAxis: 'ew', accent: '#F59E0B' },
+];
+
+const COMPACT_BUILDING_ANCHORS: BuildingAnchor[] = [
+  { id: 'compact_center_keep', name: 'Tilted Central Tower', x: 0, z: 0, w: 22, d: 18, h: 6.4, floors: 2, roofColor: '#1D4ED8', wallColor: '#E2E8F0', doorAxis: 'ns', accent: '#F59E0B' },
+  { id: 'compact_north_hall', name: 'Pleasant North House', x: -34, z: -44, w: 18, d: 16, h: 5.6, floors: 1, roofColor: '#16A34A', wallColor: '#F8FAFC', doorAxis: 'ew', accent: '#38BDF8' },
+  { id: 'compact_south_hall', name: 'Retail South Store', x: 34, z: 44, w: 18, d: 16, h: 5.6, floors: 1, roofColor: '#DC2626', wallColor: '#FEF3C7', doorAxis: 'ew', accent: '#10B981' },
+  { id: 'compact_west_depot', name: 'Salty West Barn', x: -46, z: 36, w: 18, d: 16, h: 5.6, floors: 1, roofColor: '#EA580C', wallColor: '#E2E8F0', doorAxis: 'ns', accent: '#F97316' },
+  { id: 'compact_east_depot', name: 'Loot East Boathouse', x: 46, z: -36, w: 18, d: 16, h: 5.6, floors: 1, roofColor: '#7C3AED', wallColor: '#F1F5F9', doorAxis: 'ns', accent: '#A855F7' },
+];
+
+function getBuildingAnchors(compact: boolean): BuildingAnchor[] {
+  return compact ? COMPACT_BUILDING_ANCHORS : FULL_BUILDING_ANCHORS;
+}
+
+export function getTerrainMountains(islandSeed: number, compact = false): TerrainMountain[] {
+  const phase = (islandSeed % 6) * 0.25;
+  if (compact) {
+    return [
+      { id: 'mt_c_nw', x: -25 + Math.sin(phase) * 3, z: 24, radius: 19, height: 11.5 },
+      { id: 'mt_c_ne', x: 25, z: -24 + Math.cos(phase) * 3, radius: 20, height: 12.2 },
+      { id: 'mt_c_w', x: -58, z: -4, radius: 18, height: 11.8 },
+      { id: 'mt_c_e', x: 58, z: 4, radius: 18, height: 11.8 },
+    ];
+  }
+  return [
+    { id: 'mt_nw', x: -46 + Math.sin(phase) * 5, z: -30, radius: 27, height: 15.5 },
+    { id: 'mt_ne', x: 44, z: -34 + Math.cos(phase) * 5, radius: 28, height: 17.0 },
+    { id: 'mt_sw', x: -42, z: 34, radius: 26, height: 14.5 },
+    { id: 'mt_se', x: 46, z: 30, radius: 27, height: 16.2 },
+    { id: 'mt_far_nw', x: -116, z: -108, radius: 36, height: 22.0 },
+    { id: 'mt_far_ne', x: 112, z: -112, radius: 38, height: 24.0 },
+    { id: 'mt_far_sw', x: -110, z: 114, radius: 35, height: 21.0 },
+    { id: 'mt_far_se', x: 114, z: 108, radius: 37, height: 23.0 },
+  ];
+}
+
+function sampleRawTerrainHeight(x: number, z: number, islandSeed: number, compact = false): number {
+  const seed = (islandSeed % 7) * 0.4;
+  let h =
+    Math.sin(x * 0.028 + seed) * 1.55 +
+    Math.cos(z * 0.031 - seed) * 1.45 +
+    Math.sin((x + z) * 0.017) * 1.85 +
+    Math.cos((x - z) * 0.045) * 0.55;
+
+  const mts = getTerrainMountains(islandSeed, compact);
+  for (const mt of mts) {
+    const dx = x - mt.x;
+    const dz = z - mt.z;
+    const d2 = dx * dx + dz * dz;
+    const r2 = mt.radius * mt.radius;
+    if (d2 < r2) {
+      const t = 1 - d2 / r2;
+      const ridge = 1 + 0.12 * Math.sin(dx * 0.14) * Math.cos(dz * 0.14);
+      h += mt.height * t * t * ridge;
+    }
+  }
+
+  const worldRadius = compact ? COMPACT_ISLAND_RADIUS : OPEN_WORLD_RADIUS;
+  const rimStart = worldRadius - 15;
+  const radial = Math.hypot(x, z);
+  if (radial > rimStart) {
+    const rimT = Math.min(1.5, (radial - rimStart) / 34);
+    const crag = 1 + 0.18 * Math.sin(Math.atan2(z, x) * 11 + seed);
+    h += rimT * rimT * 24 * crag;
+  }
+
+  return Math.max(0, h);
+}
+
+export function getTerrainHeightAt(x: number, z: number, islandSeed = 1, compact = false): number {
+  let h = sampleRawTerrainHeight(x, z, islandSeed, compact);
+  const anchors = getBuildingAnchors(compact);
+  for (const b of anchors) {
+    const padHalfW = b.w * 0.5 + 3.8;
+    const padHalfD = b.d * 0.5 + 3.8;
+    const dx = Math.abs(x - b.x);
+    const dz = Math.abs(z - b.z);
+    if (dx < padHalfW + 6 && dz < padHalfD + 6) {
+      const baseH = sampleRawTerrainHeight(b.x, b.z, islandSeed, compact);
+      const ex = Math.max(0, dx - padHalfW) / 6;
+      const ez = Math.max(0, dz - padHalfD) / 6;
+      const distT = Math.min(1, Math.hypot(ex, ez));
+      const blend = distT * distT * (3 - 2 * distT);
+      h = baseH * (1 - blend) + h * blend;
+    }
+  }
+  return h;
+}
+
+function buildBuildingDoorways(b: BuildingAnchor) {
+  const hw = b.w / 2;
+  const hd = b.d / 2;
+  const ap = 4.2;
+  if (b.doorAxis === 'ns') {
+    return [
+      { side: 'north' as const, x: b.x, z: b.z - hd, approachX: b.x, approachZ: b.z - hd - ap },
+      { side: 'south' as const, x: b.x, z: b.z + hd, approachX: b.x, approachZ: b.z + hd + ap },
+    ];
+  }
+  return [
+    { side: 'west' as const, x: b.x - hw, z: b.z, approachX: b.x - hw - ap, approachZ: b.z },
+    { side: 'east' as const, x: b.x + hw, z: b.z, approachX: b.x + hw + ap, approachZ: b.z },
+  ];
+}
+
+function buildBuildingWalls(b: BuildingAnchor, baseY: number): WallSegmentAABB[] {
+  const hw = b.w / 2;
+  const hd = b.d / 2;
+  const t = 0.6;
+  const doorHalf = 2.6;
+  const topY = baseY + b.h;
+  const walls: WallSegmentAABB[] = [];
+
+  if (b.doorAxis === 'ns') {
+    walls.push(
+      { id: `${b.id}_n1`, minX: b.x - hw, maxX: b.x - doorHalf, minZ: b.z - hd - t / 2, maxZ: b.z - hd + t / 2, baseY, topY },
+      { id: `${b.id}_n2`, minX: b.x + doorHalf, maxX: b.x + hw, minZ: b.z - hd - t / 2, maxZ: b.z - hd + t / 2, baseY, topY },
+      { id: `${b.id}_s1`, minX: b.x - hw, maxX: b.x - doorHalf, minZ: b.z + hd - t / 2, maxZ: b.z + hd + t / 2, baseY, topY },
+      { id: `${b.id}_s2`, minX: b.x + doorHalf, maxX: b.x + hw, minZ: b.z + hd - t / 2, maxZ: b.z + hd + t / 2, baseY, topY },
+    );
+  } else {
+    walls.push(
+      { id: `${b.id}_n`, minX: b.x - hw, maxX: b.x + hw, minZ: b.z - hd - t / 2, maxZ: b.z - hd + t / 2, baseY, topY },
+      { id: `${b.id}_s`, minX: b.x - hw, maxX: b.x + hw, minZ: b.z + hd - t / 2, maxZ: b.z + hd + t / 2, baseY, topY },
+    );
+  }
+
+  if (b.doorAxis === 'ew') {
+    walls.push(
+      { id: `${b.id}_w1`, minX: b.x - hw - t / 2, maxX: b.x - hw + t / 2, minZ: b.z - hd, maxZ: b.z - doorHalf, baseY, topY },
+      { id: `${b.id}_w2`, minX: b.x - hw - t / 2, maxX: b.x - hw + t / 2, minZ: b.z + doorHalf, maxZ: b.z + hd, baseY, topY },
+      { id: `${b.id}_e1`, minX: b.x + hw - t / 2, maxX: b.x + hw + t / 2, minZ: b.z - hd, maxZ: b.z - doorHalf, baseY, topY },
+      { id: `${b.id}_e2`, minX: b.x + hw - t / 2, maxX: b.x + hw + t / 2, minZ: b.z + doorHalf, maxZ: b.z + hd, baseY, topY },
+    );
+  } else {
+    walls.push(
+      { id: `${b.id}_w`, minX: b.x - hw - t / 2, maxX: b.x - hw + t / 2, minZ: b.z - hd, maxZ: b.z + hd, baseY, topY },
+      { id: `${b.id}_e`, minX: b.x + hw - t / 2, maxX: b.x + hw + t / 2, minZ: b.z - hd, maxZ: b.z + hd, baseY, topY },
+    );
+  }
+
+  return walls;
+}
+
+export function generateArenaLayout(
+  islandSeed = 1,
+  options?: { compact?: boolean; training?: boolean },
+): ArenaLayout {
+  const compact = Boolean(options?.compact);
+  const training = Boolean(options?.training);
+  const worldRadius = compact ? COMPACT_ISLAND_RADIUS : OPEN_WORLD_RADIUS;
+  const laserStart = compact ? COMPACT_LASER_START_RADIUS : LASER_START_RADIUS;
+  const laserShrink = compact ? COMPACT_LASER_SHRINK_PER_SEC : LASER_SHRINK_PER_SEC;
+
+  const mountains = getTerrainMountains(islandSeed, compact);
+  const anchors = getBuildingAnchors(compact);
+  const buildings: ArenaBuilding[] = anchors.map((b) => {
+    const baseY = getTerrainHeightAt(b.x, b.z, islandSeed, compact);
+    const doorways = buildBuildingDoorways(b);
+    return {
+      id: b.id,
+      name: b.name,
+      x: b.x,
+      z: b.z,
+      baseY,
+      width: b.w,
+      depth: b.d,
+      height: b.h,
+      floors: b.floors,
+      roofColor: b.roofColor,
+      wallColor: b.wallColor,
+      doorSide: doorways[0].side,
+      doorways,
+      accentColor: b.accent,
+      walls: buildBuildingWalls(b, baseY),
+    };
+  });
+
+  const lootSpawns: LootSpawn[] = [];
+  const chests: ChestSpawn[] = [];
+  const harvestNodes: HarvestNode[] = [];
+  const gunCycle: GunId[] = [
+    'rust_pistol',
+    'viper_smg',
+    'foundry_shotgun',
+    'pulse_carbine',
+    'marksman_rifle',
+    'apex_railgun',
+  ];
+  const rarityCycle: RarityTier[] = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
+
+  buildings.forEach((b, idx) => {
+    const floorY = b.baseY + 0.16;
+    const gunId = gunCycle[(idx + islandSeed) % gunCycle.length];
+    const rarity = rarityCycle[(idx + islandSeed) % rarityCycle.length];
+    lootSpawns.push(
+      {
+        id: `loot_b_gun_${idx}`,
+        kind: 'gun',
+        gunId,
+        rarity,
+        amount: 36,
+        x: b.x - 4.2,
+        y: floorY,
+        z: b.z - 3.2,
+        buildingId: b.id,
+      },
+      {
+        id: `loot_b_heal_${idx}`,
+        kind: idx % 3 === 0 ? 'medkit' : idx % 3 === 1 ? 'big_shield' : 'mini_shield',
+        rarity: idx % 3 === 2 ? 'uncommon' : 'rare',
+        amount: idx % 3 === 2 ? 3 : 1,
+        x: b.x + 4.2,
+        y: floorY,
+        z: b.z + 3.2,
+        buildingId: b.id,
+      },
+      {
+        id: `loot_b_util_${idx}`,
+        kind: idx % 3 === 0 ? 'bunker' : idx % 3 === 1 ? 'grappler' : 'chug_splash',
+        rarity: 'rare',
+        amount: idx % 3 === 0 ? 3 : idx % 3 === 1 ? 6 : 2,
+        x: b.x + 4.0,
+        y: floorY,
+        z: b.z - 3.4,
+        buildingId: b.id,
+      },
+      {
+        id: `loot_b_build_${idx}`,
+        kind: 'build_pack',
+        rarity: 'uncommon',
+        amount: 60,
+        x: b.x - 4.0,
+        y: floorY,
+        z: b.z + 3.4,
+        buildingId: b.id,
+      },
+    );
+
+    chests.push({
+      id: `chest_b_${idx}`,
+      x: b.x + (idx % 2 === 0 ? -5.4 : 5.4),
+      y: floorY,
+      z: b.z + (idx % 2 === 0 ? 4.4 : -4.4),
+      rare: idx === 0 || idx === 6,
+      buildingId: b.id,
+    });
+  });
+
+  const fieldCoords: Array<{
+    x: number;
+    z: number;
+    kind: LootSpawn['kind'];
+    gunId?: GunId;
+    rarity?: RarityTier;
+    amount: number;
+  }> = compact
+    ? [
+        { x: -16, z: -26, kind: 'gun', gunId: 'viper_smg', rarity: 'uncommon', amount: 40 },
+        { x: 16, z: 26, kind: 'gun', gunId: 'foundry_shotgun', rarity: 'rare', amount: 30 },
+        { x: -25, z: 24, kind: 'gun', gunId: 'marksman_rifle', rarity: 'epic', amount: 25 },
+        { x: 25, z: -24, kind: 'bunker', rarity: 'rare', amount: 3 },
+        { x: 0, z: -56, kind: 'gun', gunId: 'pulse_carbine', rarity: 'epic', amount: 40 },
+        { x: 0, z: 56, kind: 'big_shield', rarity: 'rare', amount: 2 },
+        { x: -64, z: -2, kind: 'grappler', rarity: 'epic', amount: 6 },
+        { x: 64, z: 2, kind: 'mini_shield', rarity: 'uncommon', amount: 3 },
+        { x: -20, z: 54, kind: 'build_pack', rarity: 'uncommon', amount: 75 },
+        { x: 20, z: -54, kind: 'ammo', rarity: 'common', amount: 30 },
+      ]
+    : [
+        { x: -115, z: -64, kind: 'gun', gunId: 'viper_smg', rarity: 'uncommon', amount: 40 },
+        { x: -108, z: -84, kind: 'mini_shield', rarity: 'uncommon', amount: 3 },
+        { x: 112, z: 68, kind: 'gun', gunId: 'pulse_carbine', rarity: 'epic', amount: 40 },
+        { x: 105, z: 86, kind: 'big_shield', rarity: 'rare', amount: 2 },
+        { x: -34, z: -60, kind: 'ammo', rarity: 'common', amount: 30 },
+        { x: 38, z: -66, kind: 'bunker', rarity: 'rare', amount: 3 },
+        { x: -46, z: 66, kind: 'grappler', rarity: 'epic', amount: 6 },
+        { x: 42, z: 62, kind: 'gun', gunId: 'foundry_shotgun', rarity: 'rare', amount: 30 },
+        { x: -15, z: 34, kind: 'bandage', rarity: 'common', amount: 5 },
+        { x: 20, z: -32, kind: 'medkit', rarity: 'uncommon', amount: 1 },
+        { x: -46, z: -30, kind: 'gun', gunId: 'marksman_rifle', rarity: 'legendary', amount: 25 },
+        { x: 44, z: -34, kind: 'chug_splash', rarity: 'rare', amount: 2 },
+        { x: -94, z: -18, kind: 'ammo', rarity: 'common', amount: 30 },
+        { x: 96, z: 22, kind: 'build_pack', rarity: 'uncommon', amount: 90 },
+        { x: -6, z: -135, kind: 'gun', gunId: 'apex_railgun', rarity: 'mythic', amount: 36 },
+        { x: 8, z: 134, kind: 'gun', gunId: 'marksman_rifle', rarity: 'legendary', amount: 25 },
+        { x: -58, z: -50, kind: 'gun', gunId: 'rust_pistol', rarity: 'common', amount: 36 },
+        { x: 58, z: 50, kind: 'gun', gunId: 'rust_pistol', rarity: 'uncommon', amount: 36 },
+      ];
+
+  // Training Island places starter floor guns, minis, and a chest near player spawn (-62, -58)
+  if (training) {
+    fieldCoords.push(
+      { x: -54, z: -50, kind: 'gun', gunId: 'rust_pistol', rarity: 'uncommon', amount: 36 },
+      { x: -50, z: -54, kind: 'gun', gunId: 'pulse_carbine', rarity: 'rare', amount: 48 },
+      { x: -56, z: -46, kind: 'mini_shield', rarity: 'uncommon', amount: 3 },
+      { x: -48, z: -48, kind: 'build_pack', rarity: 'uncommon', amount: 90 },
+    );
+  }
+
+  fieldCoords.forEach((fc, idx) => {
+    lootSpawns.push({
+      id: `loot_field_${idx}`,
+      kind: fc.kind,
+      gunId: fc.gunId,
+      rarity: fc.rarity ?? 'common',
+      amount: fc.amount,
+      x: fc.x,
+      y: getTerrainHeightAt(fc.x, fc.z, islandSeed, compact) + 0.12,
+      z: fc.z,
+    });
+  });
+
+  const poiChestCoords = compact
+    ? [
+        { x: -52, z: -42, rare: false },
+        { x: 18, z: 18, rare: true },
+        { x: 0, z: 48, rare: false },
+      ]
+    : [
+        { x: ISLAND_POIS[1].x + 10, z: ISLAND_POIS[1].z + 8, rare: false },
+        { x: ISLAND_POIS[2].x - 8, z: ISLAND_POIS[2].z + 10, rare: true },
+        { x: ISLAND_POIS[3].x - 10, z: ISLAND_POIS[3].z - 10, rare: false },
+        { x: ISLAND_POIS[4].x + 12, z: ISLAND_POIS[4].z - 8, rare: false },
+        { x: ISLAND_POIS[5].x, z: ISLAND_POIS[5].z + 14, rare: true },
+      ];
+  poiChestCoords.forEach((pc, idx) => {
+    chests.push({
+      id: `chest_poi_${idx}`,
+      x: pc.x,
+      y: getTerrainHeightAt(pc.x, pc.z, islandSeed, compact) + 0.1,
+      z: pc.z,
+      rare: pc.rare,
+    });
+  });
+
+  const nodeRing = compact ? 16 : 32;
+  for (let i = 0; i < nodeRing; i++) {
+    const angle = (i / nodeRing) * Math.PI * 2 + 0.27;
+    const dist = (compact ? 24 : 38) + ((i * 29) % (compact ? 58 : 118));
+    const nx = Math.round(Math.cos(angle) * dist);
+    const nz = Math.round(Math.sin(angle) * dist);
+    const hitsBuilding = buildings.some(
+      (b) => Math.abs(nx - b.x) < b.width * 0.65 + 4 && Math.abs(nz - b.z) < b.depth * 0.65 + 4,
+    );
+    if (hitsBuilding) continue;
+    const kind: HarvestNode['kind'] = i % 5 === 0 ? 'crate' : i % 3 === 0 ? 'rock' : 'tree';
+    const material: MaterialType = kind === 'tree' ? 'wood' : kind === 'rock' ? 'brick' : 'metal';
+    harvestNodes.push({
+      id: `node_${i}`,
+      kind,
+      material,
+      x: nx,
+      y: getTerrainHeightAt(nx, nz, islandSeed, compact),
+      z: nz,
+      hp: kind === 'tree' ? 120 : kind === 'rock' ? 150 : 180,
+      maxHp: kind === 'tree' ? 120 : kind === 'rock' ? 150 : 180,
+      yieldPerHit: kind === 'tree' ? 20 : kind === 'rock' ? 16 : 15,
+    });
+  }
+
+  if (training) {
+    harvestNodes.push({
+      id: 'node_train_tree',
+      kind: 'tree',
+      material: 'wood',
+      x: -58,
+      y: getTerrainHeightAt(-58, -42, islandSeed, compact),
+      z: -42,
+      hp: 120,
+      maxHp: 120,
+      yieldPerHit: 25,
+    });
+  }
+
+  const rawSpawns = compact
+    ? [
+        { x: -62, z: -58 },
+        { x: 62, z: 58 },
+        { x: -62, z: 58 },
+        { x: 62, z: -58 },
+      ]
+    : [
+        { x: -126, z: -78 },
+        { x: 126, z: 78 },
+        { x: -122, z: 84 },
+        { x: 122, z: -84 },
+        { x: -24, z: -142 },
+        { x: 24, z: 142 },
+      ];
+
+  const spawnPoints = rawSpawns.map((s) => ({
+    x: s.x,
+    y: getTerrainHeightAt(s.x, s.z, islandSeed, compact),
+    z: s.z,
+    yaw: Math.atan2(-s.x, -s.z),
+  }));
+
+  return {
+    islandSeed,
+    compact,
+    radius: worldRadius,
+    laserStartRadius: laserStart,
+    laserMinRadius: LASER_MIN_RADIUS,
+    laserShrinkPerSec: laserShrink,
+    laserCenterX: 0,
+    laserCenterZ: 0,
+    buildings,
+    mountains,
+    lootSpawns,
+    chests,
+    harvestNodes,
+    spawnPoints,
+  };
+}
+
+export function getBuildPieceSurfaceY(
+  x: number,
+  z: number,
+  prevY: number,
+  seg: { x: number; y: number; z: number; width: number; height: number; depth: number; kind: 'build' | 'bunker'; shape?: string; yaw?: number },
+): number | null {
+  const shape = seg.shape ?? 'wall';
+  const yaw = seg.yaw ?? 0;
+  const dx = x - seg.x;
+  const dz = z - seg.z;
+  const sinY = Math.sin(yaw);
+  const cosY = Math.cos(yaw);
+  const localRight = dx * cosY - dz * sinY;
+  const localFwd = dx * sinY + dz * cosY;
+
+  if (shape === 'stairs') {
+    if (Math.abs(localRight) <= seg.width * 0.5 + 0.35 && Math.abs(localFwd) <= seg.depth * 0.5 + 0.45) {
+      const t = Math.max(0, Math.min(1, (localFwd + seg.depth * 0.5) / Math.max(0.2, seg.depth)));
+      const rampY = seg.y + t * seg.height;
+      if (prevY >= rampY - 1.45) {
+        return rampY;
+      }
+    }
+    return null;
+  }
+
+  if (shape === 'cone') {
+    const hw = seg.width * 0.5 + 0.35;
+    const hd = seg.depth * 0.5 + 0.35;
+    if (Math.abs(localRight) <= hw && Math.abs(localFwd) <= hd) {
+      const frac = Math.max(
+        Math.abs(localRight) / Math.max(0.2, seg.width * 0.5),
+        Math.abs(localFwd) / Math.max(0.2, seg.depth * 0.5),
+      );
+      const coneY = seg.y + Math.max(0, 1 - Math.min(1, frac)) * seg.height;
+      if (prevY >= coneY - 1.35) {
+        return coneY;
+      }
+    }
+    return null;
+  }
+
+  if (shape === 'floor') {
+    const topY = seg.y + seg.height;
+    if (
+      Math.abs(localRight) <= seg.width * 0.5 + 0.35 &&
+      Math.abs(localFwd) <= seg.depth * 0.5 + 0.35 &&
+      prevY >= topY - 1.15
+    ) {
+      return topY;
+    }
+    return null;
+  }
+
+  const topY = seg.y + seg.height;
+  if (
+    Math.abs(localRight) <= seg.width * 0.5 + 0.3 &&
+    Math.abs(localFwd) <= seg.depth * 0.5 + 0.3 &&
+    prevY >= topY - 0.55
+  ) {
+    return topY;
+  }
+  return null;
+}
+
+export function resolveBuildPieceHorizontal(
+  x: number,
+  z: number,
+  y: number,
+  rad: number,
+  seg: { x: number; y: number; z: number; width: number; height: number; depth: number; kind: 'build' | 'bunker'; shape?: string; yaw?: number },
+): { x: number; z: number } | null {
+  const shape = seg.shape ?? 'wall';
+  if (shape === 'stairs' || shape === 'floor' || shape === 'cone') return null;
+  if (y >= seg.y + seg.height - 0.14 || y + 1.85 <= seg.y) return null;
+
+  const yaw = seg.yaw ?? 0;
+  const dx = x - seg.x;
+  const dz = z - seg.z;
+  const sinY = Math.sin(yaw);
+  const cosY = Math.cos(yaw);
+  const localRight = dx * cosY - dz * sinY;
+  const localFwd = dx * sinY + dz * cosY;
+
+  const hw = seg.width * 0.5;
+  const hd = seg.depth * 0.5;
+  const cx = Math.max(-hw, Math.min(hw, localRight));
+  const cz = Math.max(-hd, Math.min(hd, localFwd));
+  const ox = localRight - cx;
+  const oz = localFwd - cz;
+  const d2 = ox * ox + oz * oz;
+  if (d2 >= rad * rad) return null;
+
+  let nextRight = localRight;
+  let nextFwd = localFwd;
+  if (d2 > 0.0001) {
+    const d = Math.sqrt(d2);
+    const push = rad - d;
+    nextRight += (ox / d) * push;
+    nextFwd += (oz / d) * push;
+  } else {
+    nextFwd += localFwd >= 0 ? hd + rad - localFwd : -hd - rad - localFwd;
+  }
+
+  return {
+    x: seg.x + nextRight * cosY + nextFwd * sinY,
+    z: seg.z - nextRight * sinY + nextFwd * cosY,
+  };
+}
+
+function segmentIntersectsRect(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = bx - ax;
+  const dz = bz - az;
+  const checks: Array<[number, number]> = [
+    [-dx, ax - minX],
+    [dx, maxX - ax],
+    [-dz, az - minZ],
+    [dz, maxZ - az],
+  ];
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-6) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return t0 <= t1;
+}
+
+export function computeAiSteerPoint(
+  fx: number,
+  fz: number,
+  goalX: number,
+  goalZ: number,
+  targetBuildingId: string | null | undefined,
+  buildings: ArenaBuilding[],
+): { x: number; z: number } {
+  if (targetBuildingId) {
+    const b = buildings.find((item) => item.id === targetBuildingId);
+    if (b) {
+      const inside =
+        Math.abs(fx - b.x) < b.width * 0.45 && Math.abs(fz - b.z) < b.depth * 0.45;
+      if (inside) {
+        return { x: goalX, z: goalZ };
+      }
+      const door = [...b.doorways].sort(
+        (a, c) => Math.hypot(a.approachX - fx, a.approachZ - fz) - Math.hypot(c.approachX - fx, c.approachZ - fz),
+      )[0];
+      if (door) {
+        const distApproach = Math.hypot(door.approachX - fx, door.approachZ - fz);
+        const distDoor = Math.hypot(door.x - fx, door.z - fz);
+        const alignedWithDoor =
+          ((door.side === 'north' || door.side === 'south') && Math.abs(fx - door.x) < 1.8 && distDoor < 6.0) ||
+          ((door.side === 'east' || door.side === 'west') && Math.abs(fz - door.z) < 1.8 && distDoor < 6.0);
+        if (alignedWithDoor || distApproach < 2.1) {
+          return { x: door.x, z: door.z };
+        }
+        goalX = door.approachX;
+        goalZ = door.approachZ;
+      }
+    }
+  }
+
+  let nearestBlocking: ArenaBuilding | null = null;
+  let nearestDist = Infinity;
+  for (const b of buildings) {
+    const inside =
+      Math.abs(fx - b.x) < b.width * 0.48 && Math.abs(fz - b.z) < b.depth * 0.48;
+    if (inside) {
+      const goalOutside =
+        Math.abs(goalX - b.x) > b.width * 0.5 || Math.abs(goalZ - b.z) > b.depth * 0.5;
+      if (goalOutside && b.doorways.length > 0) {
+        const exitDoor = [...b.doorways].sort(
+          (a, c) => Math.hypot(a.approachX - goalX, a.approachZ - goalZ) - Math.hypot(c.approachX - goalX, c.approachZ - goalZ),
+        )[0];
+        const distToDoor = Math.hypot(exitDoor.x - fx, exitDoor.z - fz);
+        return distToDoor > 1.8 ? { x: exitDoor.x, z: exitDoor.z } : { x: exitDoor.approachX, z: exitDoor.approachZ };
+      }
+      continue;
+    }
+
+    const pad = 1.1;
+    const hit = segmentIntersectsRect(
+      fx,
+      fz,
+      goalX,
+      goalZ,
+      b.x - b.width * 0.5 - pad,
+      b.x + b.width * 0.5 + pad,
+      b.z - b.depth * 0.5 - pad,
+      b.z + b.depth * 0.5 + pad,
+    );
+    if (hit) {
+      const d = Math.hypot(b.x - fx, b.z - fz);
+      if (d < nearestDist) {
+        nearestDist = d;
+        nearestBlocking = b;
+      }
+    }
+  }
+
+  if (nearestBlocking) {
+    const hw = nearestBlocking.width * 0.5 + 3.0;
+    const hd = nearestBlocking.depth * 0.5 + 3.0;
+    const corners = [
+      { x: nearestBlocking.x - hw, z: nearestBlocking.z - hd },
+      { x: nearestBlocking.x + hw, z: nearestBlocking.z - hd },
+      { x: nearestBlocking.x - hw, z: nearestBlocking.z + hd },
+      { x: nearestBlocking.x + hw, z: nearestBlocking.z + hd },
+    ];
+    let bestCorner = corners[0];
+    let bestCost = Infinity;
+    for (const c of corners) {
+      const cost = Math.hypot(c.x - fx, c.z - fz) + Math.hypot(goalX - c.x, goalZ - c.z);
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestCorner = c;
+      }
+    }
+    return bestCorner;
+  }
+
+  return { x: goalX, z: goalZ };
+}
+
+function segmentBoxEntryT(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  minZ: number,
+  maxZ: number,
+): number | null {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const dz = bz - az;
+  const checks: Array<[number, number]> = [
+    [-dx, ax - minX],
+    [dx, maxX - ax],
+    [-dy, ay - minY],
+    [dy, maxY - ay],
+    [-dz, az - minZ],
+    [dz, maxZ - az],
+  ];
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-6) {
+      if (q < 0) return null;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return null;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return null;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return t0 <= t1 ? t0 : null;
+}
+
+export interface BulletObstacleHit {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  kind: 'terrain' | 'building' | 'built_wall';
+  wallIndex?: number;
+}
+
+export function traceBulletSegment(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  islandSeed: number,
+  compact: boolean,
+  buildings: ArenaBuilding[],
+  builtWalls: Array<{
+    x: number;
+    y: number;
+    z: number;
+    width: number;
+    height: number;
+    depth: number;
+    hp: number;
+    shape?: string;
+    yaw?: number;
+  }> = [],
+  options?: { terrainMargin?: number; includeFloorsAndStairs?: boolean },
+): BulletObstacleHit | null {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const dz = bz - az;
+  const segLen = Math.hypot(dx, dy, dz);
+  if (segLen < 1e-4) return null;
+
+  let bestT = Infinity;
+  let bestKind: BulletObstacleHit['kind'] | null = null;
+  let bestWallIndex: number | undefined;
+
+  const minSegX = Math.min(ax, bx);
+  const maxSegX = Math.max(ax, bx);
+  const minSegZ = Math.min(az, bz);
+  const maxSegZ = Math.max(az, bz);
+
+  const recordHit = (t: number | null, kind: BulletObstacleHit['kind'], wallIndex?: number) => {
+    if (t !== null && t < bestT) {
+      bestT = t;
+      bestKind = kind;
+      bestWallIndex = wallIndex;
+    }
+  };
+
+  const doorHeight = 3.25;
+  const doorHalf = 2.6;
+  for (const b of buildings) {
+    const padX = b.width * 0.5 + 0.75;
+    const padZ = b.depth * 0.5 + 0.75;
+    if (maxSegX < b.x - padX || minSegX > b.x + padX || maxSegZ < b.z - padZ || minSegZ > b.z + padZ) {
+      continue;
+    }
+
+    for (const w of b.walls) {
+      recordHit(
+        segmentBoxEntryT(ax, ay, az, bx, by, bz, w.minX, w.maxX, w.baseY, w.topY, w.minZ, w.maxZ),
+        'building',
+      );
+    }
+
+    recordHit(
+      segmentBoxEntryT(
+        ax,
+        ay,
+        az,
+        bx,
+        by,
+        bz,
+        b.x - b.width * 0.5 - 0.5,
+        b.x + b.width * 0.5 + 0.5,
+        b.baseY + b.height,
+        b.baseY + b.height + 0.42,
+        b.z - b.depth * 0.5 - 0.5,
+        b.z + b.depth * 0.5 + 0.5,
+      ),
+      'building',
+    );
+
+    for (const door of b.doorways) {
+      const ns = door.side === 'north' || door.side === 'south';
+      const lintelHalfX = ns ? doorHalf + 0.2 : 0.34;
+      const lintelHalfZ = ns ? 0.34 : doorHalf + 0.2;
+      if (b.height > doorHeight) {
+        recordHit(
+          segmentBoxEntryT(
+            ax,
+            ay,
+            az,
+            bx,
+            by,
+            bz,
+            door.x - lintelHalfX,
+            door.x + lintelHalfX,
+            b.baseY + doorHeight,
+            b.baseY + b.height,
+            door.z - lintelHalfZ,
+            door.z + lintelHalfZ,
+          ),
+          'building',
+        );
+      }
+      for (const off of [-doorHalf - 0.16, doorHalf + 0.16]) {
+        const jx = ns ? door.x + off : door.x;
+        const jz = ns ? door.z : door.z + off;
+        recordHit(
+          segmentBoxEntryT(
+            ax,
+            ay,
+            az,
+            bx,
+            by,
+            bz,
+            jx - 0.18,
+            jx + 0.18,
+            b.baseY,
+            b.baseY + doorHeight,
+            jz - 0.36,
+            jz + 0.36,
+          ),
+          'building',
+        );
+      }
+    }
+  }
+
+  const includeAllPieces = options?.includeFloorsAndStairs ?? true;
+  for (let i = 0; i < builtWalls.length; i++) {
+    const bw = builtWalls[i];
+    if (bw.hp <= 0) continue;
+    const shape = bw.shape ?? 'wall';
+    if (!includeAllPieces && (shape === 'stairs' || shape === 'floor')) continue;
+
+    const yaw = bw.yaw ?? 0;
+    const sinY = Math.sin(yaw);
+    const cosY = Math.cos(yaw);
+    const dax = ax - bw.x;
+    const daz = az - bw.z;
+    const dbx = bx - bw.x;
+    const dbz = bz - bw.z;
+    const aRight = dax * cosY - daz * sinY;
+    const aFwd = dax * sinY + daz * cosY;
+    const bRight = dbx * cosY - dbz * sinY;
+    const bFwd = dbx * sinY + dbz * cosY;
+
+    if (shape === 'stairs') {
+      const boxT = segmentBoxEntryT(
+        aRight,
+        ay,
+        aFwd,
+        bRight,
+        by,
+        bFwd,
+        -bw.width * 0.5 - 0.08,
+        bw.width * 0.5 + 0.08,
+        bw.y - 0.15,
+        bw.y + bw.height + 0.18,
+        -bw.depth * 0.5 - 0.08,
+        bw.depth * 0.5 + 0.08,
+      );
+      if (boxT !== null && boxT < bestT) {
+        const steps = 10;
+        const spanEnd = Math.min(1, bestT);
+        for (let s = 0; s <= steps; s++) {
+          const st = boxT + ((spanEnd - boxT) * s) / steps;
+          const lr = aRight + (bRight - aRight) * st;
+          const lf = aFwd + (bFwd - aFwd) * st;
+          const ly = ay + dy * st;
+          if (Math.abs(lr) <= bw.width * 0.5 + 0.08 && Math.abs(lf) <= bw.depth * 0.5 + 0.08) {
+            const rampFrac = Math.max(0, Math.min(1, (lf + bw.depth * 0.5) / Math.max(0.2, bw.depth)));
+            const rampTop = bw.y + rampFrac * bw.height;
+            if (ly >= rampTop - 0.45 && ly <= rampTop + 0.18) {
+              recordHit(st, 'built_wall', i);
+              break;
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    if (shape === 'cone') {
+      const boxT = segmentBoxEntryT(
+        aRight,
+        ay,
+        aFwd,
+        bRight,
+        by,
+        bFwd,
+        -bw.width * 0.5 - 0.08,
+        bw.width * 0.5 + 0.08,
+        bw.y,
+        bw.y + bw.height + 0.15,
+        -bw.depth * 0.5 - 0.08,
+        bw.depth * 0.5 + 0.08,
+      );
+      if (boxT !== null && boxT < bestT) {
+        const steps = 10;
+        const spanEnd = Math.min(1, bestT);
+        for (let s = 0; s <= steps; s++) {
+          const st = boxT + ((spanEnd - boxT) * s) / steps;
+          const lr = aRight + (bRight - aRight) * st;
+          const lf = aFwd + (bFwd - aFwd) * st;
+          const ly = ay + dy * st;
+          const frac = Math.max(
+            Math.abs(lr) / Math.max(0.2, bw.width * 0.5),
+            Math.abs(lf) / Math.max(0.2, bw.depth * 0.5),
+          );
+          if (frac <= 1.04) {
+            const coneTop = bw.y + Math.max(0, 1 - frac) * bw.height;
+            if (ly >= bw.y && ly <= coneTop + 0.15) {
+              recordHit(st, 'built_wall', i);
+              break;
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    const pad = shape === 'floor' ? 0.06 : 0.08;
+    const hitT = segmentBoxEntryT(
+      aRight,
+      ay,
+      aFwd,
+      bRight,
+      by,
+      bFwd,
+      -bw.width * 0.5 - pad,
+      bw.width * 0.5 + pad,
+      bw.y,
+      bw.y + bw.height,
+      -bw.depth * 0.5 - pad,
+      bw.depth * 0.5 + pad,
+    );
+    recordHit(hitT, 'built_wall', i);
+  }
+
+  const terrainMargin = options?.terrainMargin ?? 0;
+  const maxTerrainT = Math.min(1, bestT);
+  const sampleDist = segLen * maxTerrainT;
+  const steps = Math.max(2, Math.min(80, Math.ceil(sampleDist / 0.6)));
+  for (let s = 1; s <= steps; s++) {
+    const t = (maxTerrainT * s) / steps;
+    const px = ax + dx * t;
+    const py = ay + dy * t;
+    const pz = az + dz * t;
+    const th = getTerrainHeightAt(px, pz, islandSeed, compact) + terrainMargin;
+    if (py <= th) {
+      recordHit(t, 'terrain');
+      break;
+    }
+  }
+
+  if (bestKind === null || !Number.isFinite(bestT)) return null;
+  return {
+    t: bestT,
+    x: ax + dx * bestT,
+    y: ay + dy * bestT,
+    z: az + dz * bestT,
+    kind: bestKind,
+    wallIndex: bestWallIndex,
+  };
+}
+
+export function hasLineOfSight(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  islandSeed: number,
+  compact: boolean,
+  buildings: ArenaBuilding[],
+  builtWalls: Array<{
+    x: number;
+    y: number;
+    z: number;
+    width: number;
+    height: number;
+    depth: number;
+    hp: number;
+    shape?: string;
+    yaw?: number;
+  }> = [],
+): boolean {
+  const startY = ay + 1.38;
+  const endY = by + 1.22;
+  const dist = Math.hypot(bx - ax, endY - startY, bz - az);
+  if (dist < 1.2) return true;
+  return (
+    traceBulletSegment(ax, startY, az, bx, endY, bz, islandSeed, compact, buildings, builtWalls, {
+      terrainMargin: 0.15,
+      includeFloorsAndStairs: false,
+    }) === null
+  );
+}
+
+export function shouldAiPrioritizeCombat(params: {
+  enemyDist: number;
+  hasLos: boolean;
+  aggroTimer: number;
+  totalAmmo: number;
+  hasGun?: boolean;
+  hpRatio: number;
+}): boolean {
+  if (params.hasGun === false) {
+    // When unarmed with Pickaxe only, prioritize finding nearby gun loot unless nose-to-nose!
+    return params.enemyDist <= 9.5;
+  }
+  if (params.enemyDist <= 15) return true;
+  if (params.totalAmmo === 0 && params.enemyDist > 16) return false;
+  if (params.aggroTimer > 0 || params.hasLos || params.enemyDist <= 42 || params.hpRatio < 0.92) {
+    return true;
+  }
+  return false;
+}
+
+export interface AimAssistCandidate {
+  id: string;
+  callsign: string;
+  x: number;
+  y: number;
+  z: number;
+  hp: number;
+  team?: number;
+}
+
+export interface AimAssistLock {
+  targetId: string;
+  callsign: string;
+  aimYaw: number;
+  aimPitch: number;
+  aimX: number;
+  aimY: number;
+  aimZ: number;
+  distance: number;
+}
+
+export function findAimAssistTarget(params: {
+  shooter: { id: string; x: number; y: number; z: number; team?: number };
+  aimYaw: number;
+  aimPitch?: number;
+  maxRange: number;
+  candidates: AimAssistCandidate[];
+  islandSeed: number;
+  compact: boolean;
+  buildings: ArenaBuilding[];
+  builtWalls?: Array<{
+    x: number;
+    y: number;
+    z: number;
+    width: number;
+    height: number;
+    depth: number;
+    hp: number;
+    shape?: string;
+    yaw?: number;
+  }>;
+  coneRadians?: number;
+}): AimAssistLock | null {
+  const {
+    shooter,
+    aimYaw,
+    aimPitch = 0,
+    maxRange,
+    candidates,
+    islandSeed,
+    compact,
+    buildings,
+    builtWalls = [],
+    coneRadians = 0.28,
+  } = params;
+
+  let best: AimAssistLock | null = null;
+  let bestScore = Infinity;
+  const shooterEyeY = shooter.y + 1.38;
+
+  for (const c of candidates) {
+    if (c.id === shooter.id || c.hp <= 0) continue;
+    if (shooter.team !== undefined && c.team !== undefined && shooter.team === c.team) continue;
+
+    const dx = c.x - shooter.x;
+    const dz = c.z - shooter.z;
+    const targetY = c.y + 1.18;
+    const dy = targetY - shooterEyeY;
+    const horizDist = Math.hypot(dx, dz);
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist < 0.6 || dist > maxRange) continue;
+
+    const targetYaw = Math.atan2(dx, dz);
+    const yawDiff = Math.abs(((targetYaw - aimYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+    const targetPitch = Math.atan2(dy, Math.max(0.5, horizDist));
+    const pitchDiff = Math.abs(targetPitch - aimPitch);
+
+    const maxYawCone = dist < 16 ? coneRadians * 1.38 : coneRadians;
+    if (yawDiff > maxYawCone || pitchDiff > 0.45) continue;
+
+    if (!hasLineOfSight(shooter.x, shooter.y, shooter.z, c.x, c.y, c.z, islandSeed, compact, buildings, builtWalls)) {
+      continue;
+    }
+
+    const score = yawDiff + pitchDiff * 0.4 + (dist / Math.max(1, maxRange)) * 0.08;
+    if (score < bestScore) {
+      bestScore = score;
+      best = {
+        targetId: c.id,
+        callsign: c.callsign,
+        aimYaw: targetYaw,
+        aimPitch: targetPitch,
+        aimX: c.x,
+        aimY: targetY,
+        aimZ: c.z,
+        distance: dist,
+      };
+    }
+  }
+
+  return best;
+}
+
+export interface AiShotSolution {
+  aimYaw: number;
+  aimPitch: number;
+  spreadMultiplier: number;
+  burstPauseSeconds: number;
+  skill: number;
+}
+
+export function computeAiShotSolution(params: {
+  shooterX: number;
+  shooterY: number;
+  shooterZ: number;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  targetVx?: number;
+  targetVz?: number;
+  islandSeed?: number;
+  randYaw?: number;
+  randPitch?: number;
+  randPause?: number;
+}): AiShotSolution {
+  const {
+    shooterX,
+    shooterY,
+    shooterZ,
+    targetX,
+    targetY,
+    targetZ,
+    targetVx = 0,
+    targetVz = 0,
+    islandSeed = 1,
+    randYaw = Math.random(),
+    randPitch = Math.random(),
+    randPause = Math.random(),
+  } = params;
+
+  const dx = targetX - shooterX;
+  const dz = targetZ - shooterZ;
+  const horizDist = Math.max(0.5, Math.hypot(dx, dz));
+  const dy = (targetY + 1.18) - (shooterY + 1.38);
+
+  const baseYaw = Math.atan2(dx, dz);
+  const basePitch = Math.atan2(dy, horizDist);
+
+  const skill = Math.min(0.58, Math.max(0.22, 0.28 + (islandSeed % 5) * 0.045));
+  const distFactor = 1 + Math.min(0.45, Math.max(0, horizDist - 12) * 0.015);
+  const targetSpeed = Math.hypot(targetVx, targetVz);
+  const strafeFactor = Math.min(1, targetSpeed / 9.5);
+  const strafeError = strafeFactor * (1 - skill * 0.45) * 0.075;
+
+  const maxYawErr = (0.135 - skill * 0.055) * distFactor + strafeError;
+  const maxPitchErr = (0.078 - skill * 0.028) * (1 + strafeFactor * 0.35);
+
+  const yawOffset = (randYaw * 2 - 1) * maxYawErr;
+  const pitchOffset = (randPitch * 2 - 1) * maxPitchErr;
+
+  return {
+    aimYaw: baseYaw + yawOffset,
+    aimPitch: Math.max(-0.48, Math.min(0.48, basePitch + pitchOffset)),
+    spreadMultiplier: 2.1 - skill * 0.6,
+    burstPauseSeconds: (0.72 - skill * 0.28) + randPause * 0.55,
+    skill,
+  };
 }
 
 export function encodeFightMeDna(profile: PlayerProfile): string {
   const payload = {
     id: profile.playerId,
     cs: profile.callsign,
-    rk: profile.spireRank,
-    st: profile.highestUnlockedStratum,
-    ld: profile.loadout,
+    lv: calculateLevelFromXp(profile.xp).level,
+    ld: sanitizeLoadout(profile.loadout),
     hr: {
       ag: Number(profile.heuristics.aggression.toFixed(2)),
       jr: Number(profile.heuristics.jumpRate.toFixed(2)),
@@ -121,8 +1838,7 @@ export function encodeFightMeDna(profile: PlayerProfile): string {
 export interface DecodedFightMeDna {
   playerId: string;
   callsign: string;
-  spireRank: number;
-  stratum: number;
+  accountLevel: number;
   loadout: FighterLoadout;
   heuristics: Partial<CombatHeuristics>;
 }
@@ -146,9 +1862,8 @@ export function decodeFightMeDna(dna: string): DecodedFightMeDna | null {
     return {
       playerId: String(parsed.id || 'challenger'),
       callsign: String(parsed.cs).slice(0, 18),
-      spireRank: Number(parsed.rk) || 250,
-      stratum: Number(parsed.st) || 1,
-      loadout: { ...DEFAULT_LOADOUT, ...parsed.ld },
+      accountLevel: Math.max(1, Number(parsed.lv) || 1),
+      loadout: sanitizeLoadout(parsed.ld),
       heuristics: parsed.hr
         ? {
             aggression: Number(parsed.hr.ag) || 0.55,
@@ -184,8 +1899,6 @@ export function updateCombatHeuristics(
   const matchesLogged = current.matchesLogged + 1;
   const limbKos = current.limbKos + (sample.limbKo ? 1 : 0);
   const knockdowns = current.knockdowns + (sample.knockdown ? 1 : 0);
-  const cyberLimbTier: 0 | 1 | 2 | 3 =
-    limbKos >= 12 ? 3 : limbKos >= 6 ? 2 : limbKos >= 2 ? 1 : current.cyberLimbTier;
 
   const revengeRivals = [...current.revengeRivals];
   if (!sample.won && sample.rivalCallsign && !revengeRivals.includes(sample.rivalCallsign)) {
@@ -206,7 +1919,6 @@ export function updateCombatHeuristics(
     matchesLogged,
     limbKos,
     knockdowns,
-    cyberLimbTier,
     scars: current.scars + (sample.won ? 0 : 1),
     revengeRivals,
   };
@@ -216,189 +1928,75 @@ export function computeGiftCartTotal(items: GiftItem[]): number {
   return items.reduce((sum, item) => sum + Math.max(0, item.price), 0);
 }
 
-/**
- * Generates a huge multi-tier 3D Cyber-Forge Spire Arena (~110m diameter)
- * scaling vertical floors (2..8), catwalk bastions, 4-portal warp networks,
- * repair orb pedestals, and stratum hazards.
- */
-export function generateArenaLayout(stratumId: number): ArenaLayout {
-  const stratum = STRATA.find((s) => s.id === stratumId) ?? STRATA[0];
-  const radius = 52; // 104m playable crucible + outer abyssal vista
-  const floors = stratum.floors;
-  const platforms: ArenaPlatform[] = [];
+export function sanitizeMatchParticipants(
+  participants: MatchParticipant[],
+  localPlayerId?: string,
+): MatchParticipant[] {
+  const seenIds = new Set<string>();
+  let localAssigned = false;
+  let teamCounter = 2;
+  const result: MatchParticipant[] = [];
 
-  // Central Grand Crucible floor + 4 cardinal forging bastions + catwalk tiers
-  platforms.push({
-    id: 'main_crucible',
-    x: 0,
-    y: 0,
-    z: 0,
-    width: 68,
-    depth: 68,
-    thickness: 1.5,
-    floorLevel: 1,
-    passThrough: false,
-  });
+  for (let i = 0; i < participants.length; i++) {
+    const p = participants[i];
+    if (!p || !p.id || seenIds.has(p.id)) continue;
+    seenIds.add(p.id);
 
-  // 4 Outer Quadrant Bastions connected by wide steel bridges (huge sprawling map)
-  const bastionOffsets = [
-    { id: 'bastion_north', x: 0, z: -42, w: 28, d: 20 },
-    { id: 'bastion_south', x: 0, z: 42, w: 28, d: 20 },
-    { id: 'bastion_east', x: 42, z: 0, w: 20, d: 28 },
-    { id: 'bastion_west', x: -42, z: 0, w: 20, d: 28 },
-  ];
-  for (const b of bastionOffsets) {
-    platforms.push({
-      id: b.id,
-      x: b.x,
-      y: 0,
-      z: b.z,
-      width: b.w,
-      depth: b.d,
-      thickness: 1.5,
-      floorLevel: 1,
-      passThrough: false,
+    const wantsLocal = localPlayerId ? p.id === localPlayerId : p.isLocalPlayer;
+    const isLocalPlayer = wantsLocal && !localAssigned;
+    if (isLocalPlayer) {
+      localAssigned = true;
+    }
+
+    const team = isLocalPlayer ? 1 : p.team >= 2 ? p.team : teamCounter++;
+    result.push({
+      ...p,
+      loadout: sanitizeLoadout(p.loadout),
+      isLocalPlayer,
+      team,
+      spawnIndex: Number.isFinite(p.spawnIndex) ? p.spawnIndex : result.length,
     });
   }
 
-  // Elevated catwalk floors (floor 2 up to `floors`, 3.6m per floor)
-  for (let f = 2; f <= floors; f++) {
-    const y = (f - 1) * 3.6;
-    const ringDist = Math.max(12, 26 - f * 2.1);
-    const platWidth = Math.max(9, 15 - f * 0.7);
-    const angleOffset = (f % 2) * (Math.PI / 4) + (stratumId % 3) * 0.15;
-
-    for (let k = 0; k < 4; k++) {
-      const a = angleOffset + (k * Math.PI) / 2;
-      platforms.push({
-        id: `catwalk_f${f}_${k}`,
-        x: Math.round(Math.cos(a) * ringDist * 10) / 10,
-        y,
-        z: Math.round(Math.sin(a) * ringDist * 10) / 10,
-        width: platWidth,
-        depth: platWidth * 0.78,
-        thickness: 0.45,
-        floorLevel: f,
-        passThrough: true,
-      });
-    }
-
-    // Add central bridge overpass on even higher floors
-    if (f >= 3 && f % 2 === 1) {
-      platforms.push({
-        id: `apex_deck_f${f}`,
-        x: 0,
-        y,
-        z: 0,
-        width: 14,
-        depth: 14,
-        thickness: 0.5,
-        floorLevel: f,
-        passThrough: true,
-      });
-    }
-  }
-
-  // Paired glowing Warp Portals (2 or 4 portals across distant quadrants + upper floors)
-  const topY = Math.max(3.6, (Math.min(floors, 4) - 1) * 3.6);
-  const portals: ArenaPortal[] = [
-    {
-      id: 'portal_west',
-      pairId: 'alpha',
-      x: -40,
-      y: 0,
-      z: 0,
-      targetX: 36,
-      targetY: 0,
-      targetZ: 0,
-      color: '#38BDF8',
-    },
-    {
-      id: 'portal_east',
-      pairId: 'alpha',
-      x: 40,
-      y: 0,
-      z: 0,
-      targetX: -36,
-      targetY: 0,
-      targetZ: 0,
-      color: '#38BDF8',
-    },
-  ];
-  if (stratum.portalCount >= 4 || floors >= 3) {
-    portals.push(
-      {
-        id: 'portal_north',
-        pairId: 'beta',
-        x: 0,
-        y: 0,
-        z: -40,
-        targetX: 0,
-        targetY: topY + 0.5,
-        targetZ: 14,
-        color: '#F59E0B',
-      },
-      {
-        id: 'portal_south_high',
-        pairId: 'beta',
-        x: 0,
-        y: topY,
-        z: 16,
-        targetX: 0,
-        targetY: 0.5,
-        targetZ: -35,
-        color: '#F59E0B',
-      },
-    );
-  }
-
-  // Repair Orb pedestals (+22 HP periodic spawns)
-  const orbSpawns = [
-    { x: 0, y: floors >= 3 ? 7.2 : 3.6, z: 0 },
-    { x: -24, y: 0, z: -24 },
-    { x: 24, y: 0, z: 24 },
-    { x: 0, y: 0, z: 42 },
-  ];
-
-  // Stratum Hazards
-  const hazards: ArenaHazardZone[] = [];
-  if (stratum.hazard !== 'none') {
-    const hazardCoords = [
-      { x: -16, z: 16 },
-      { x: 16, z: -16 },
-      { x: 18, z: 18 },
-      { x: -18, z: -18 },
-    ];
-    hazardCoords.forEach((hc, i) => {
-      hazards.push({
-        id: `hz_${i}`,
-        type: stratum.hazard,
-        x: hc.x,
-        y: 0,
-        z: hc.z,
-        radius: 3.4,
-      });
-    });
-  }
-
-  // 6 well-spaced spawn points on open ground facing center (never inside walls)
-  const spawnPoints = [
-    { x: -14, y: 0, z: 10, yaw: Math.atan2(14, -10) },
-    { x: 14, y: 0, z: -10, yaw: Math.atan2(-14, 10) },
-    { x: -26, y: 0, z: -18, yaw: Math.atan2(26, 18) },
-    { x: 26, y: 0, z: 18, yaw: Math.atan2(-26, -18) },
-    { x: 0, y: 0, z: 36, yaw: Math.PI },
-    { x: 0, y: 0, z: -36, yaw: 0 },
-  ];
-
-  return {
-    stratumId,
-    radius,
-    floors,
-    platforms,
-    portals,
-    orbSpawns,
-    hazards,
-    spawnPoints,
-  };
+  return result;
 }
+
+export function removeFriendRecord(friends: FriendRecord[], targetPlayerId: string): FriendRecord[] {
+  return friends.filter((f) => f.playerId !== targetPlayerId);
+}
+
+export const BUILD_SHAPES_ORDER: readonly BuildShape[] = ['wall', 'floor', 'stairs', 'cone'];
+export const BUILD_MATERIALS_ORDER: readonly MaterialType[] = ['wood', 'brick', 'metal'];
+
+export function cycleBuildShape(current: BuildShape): BuildShape {
+  const idx = BUILD_SHAPES_ORDER.indexOf(current);
+  return BUILD_SHAPES_ORDER[(idx === -1 ? 0 : idx + 1) % BUILD_SHAPES_ORDER.length];
+}
+
+export function cycleBuildMaterialOrder(current: MaterialType): MaterialType {
+  const idx = BUILD_MATERIALS_ORDER.indexOf(current);
+  return BUILD_MATERIALS_ORDER[(idx === -1 ? 0 : idx + 1) % BUILD_MATERIALS_ORDER.length];
+}
+
+export function sanitizeChatText(raw: string, maxLength = 220): string {
+  return String(raw ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLength);
+}
+
+export function appendUniqueChatMessage(
+  messages: ChatMessage[],
+  incoming: ChatMessage,
+  maxMessages = 80,
+): ChatMessage[] {
+  if (!incoming || !incoming.id || !incoming.text) return messages;
+  if (messages.some((m) => m.id === incoming.id)) return messages;
+  const next = [...messages, incoming];
+  if (next.length > maxMessages) {
+    return next.slice(next.length - maxMessages);
+  }
+  return next;
+}
+

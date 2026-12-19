@@ -1,320 +1,626 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  BookOpen,
-  Cpu,
-  Globe,
-  Map as MapIcon,
-  Smartphone,
+  Award,
+  CheckCircle2,
+  Compass,
+  Crown,
+  Gift,
+  MapPin,
+  MessageSquare,
+  Play,
+  Settings,
+  Shield,
+  ShoppingBag,
+  Sparkles,
   Swords,
   Users,
-  Volume2,
-  VolumeX,
-  Wrench,
+  Zap,
 } from 'lucide-react';
-import { STRATA } from '../game/catalog';
-import { PlayerProfile } from '../game/types';
+import {
+  DAILY_QUESTS,
+  EMOTES,
+  GLIDERS,
+  ISLAND_POIS,
+  PICKAXES,
+  getMonthlyBattlePassSeason,
+  getSkinDef,
+} from '../game/catalog';
+import { calculateLevelFromXp, getBattlePassClaimKey } from '../game/rules';
+import {
+  ChatChannel,
+  ChatMessage,
+  CombatSnapshot,
+  GiftBundle,
+  LobbyPlayMode,
+  PlayerProfile,
+} from '../game/types';
+import { ChatPanel } from './ChatPanel';
 import { FighterAvatar } from './FighterAvatar';
+import { LockerShopTab } from './RigWorkshopModal';
+
+export interface OnlinePlayerEntry {
+  playerId: string;
+  basePlayerId?: string;
+  friendCode: string;
+  callsign: string;
+  accountLevel: number;
+  loadout: PlayerProfile['loadout'];
+  online: boolean;
+  inMatch: boolean;
+}
+
+export interface IncomingInvite {
+  fromPlayerId: string;
+  fromCallsign: string;
+  fromLevel: number;
+  fromLoadout: PlayerProfile['loadout'];
+}
 
 interface TitleScreenProps {
   profile: PlayerProfile;
-  selectedStratumId: number;
-  onlineCount: number;
-  phoneMode: boolean;
-  muted: boolean;
-  volume: number;
-  fightMeBanner: string | null;
-  onTogglePhoneMode: () => void;
-  onToggleMute: () => void;
-  onVolumeChange: (vol: number) => void;
-  onEnterPit: () => void;
-  onOnlineQuick: () => void;
-  onOnlineBrawl: () => void;
+  lobbyMode: LobbyPlayMode;
+  selectedIslandSeed: number;
+  selectedBotCount: number;
+  matchSnapshot: CombatSnapshot | null;
+  onlinePlayers: OnlinePlayerEntry[];
+  onlineConnected: boolean;
+  incomingInvite: IncomingInvite | null;
+  incomingGifts: GiftBundle[];
+  onSelectMode: (mode: LobbyPlayMode) => void;
+  onSelectIslandSeed: (seed: number) => void;
+  onSelectBotCount: (count: number) => void;
+  onStartMatch: () => void;
+  onOpenWorkshop: (tab?: LockerShopTab, giftFriendId?: string) => void;
+  onOpenBattlePass: () => void;
   onOpenFriends: () => void;
-  onOpenSpireMap: () => void;
-  onOpenWorkshop: () => void;
-  onStartTutorial: () => void;
-  onFightMeLaunch?: () => void;
+  onOpenSettings: () => void;
+  onChallengeFriend: (friendPlayerId: string) => void;
+  onRespondInvite: (accepted: boolean) => void;
+  onClaimGifts: () => void;
+  onTriggerEmote: () => void;
+  onResetTutorial: () => void;
+  chatMessages: ChatMessage[];
+  unreadChatCount: number;
+  wsPlayerId: string;
+  onSendChat: (channel: ChatChannel, text: string) => void;
+  onClearUnreadChat: () => void;
 }
+
+const DISCOVER_MODES: Array<{
+  id: LobbyPlayMode;
+  title: string;
+  subtitle: string;
+  badge: string;
+  accent: string;
+}> = [
+  {
+    id: 'battle_royale',
+    title: 'BATTLE ROYALE',
+    subtitle: 'Battle Bus drop · Loot guns & harvest mats to build cover',
+    badge: '100-Style Island · Build On',
+    accent: 'from-[#1D4ED8] to-[#0E245E]',
+  },
+  {
+    id: 'zero_build',
+    title: 'ZERO BUILD',
+    subtitle: 'Pure gunplay & tactical mobility across Fortnite POIs',
+    badge: 'No Building · Fast Rotations',
+    accent: 'from-[#0369A1] to-[#0B224B]',
+  },
+  {
+    id: 'reload',
+    title: 'RELOAD',
+    subtitle: 'Compact action · Reboot Van revives you while active',
+    badge: '2 Reboots · Fast Respawn',
+    accent: 'from-[#6D28D9] to-[#1E1B4B]',
+  },
+  {
+    id: 'tutorial',
+    title: 'TRAINING ISLAND',
+    subtitle: 'Practice Pickaxe harvesting, Gun looting, Building & Healing',
+    badge: 'Guided Drills',
+    accent: 'from-[#047857] to-[#062C22]',
+  },
+];
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   profile,
-  selectedStratumId,
-  onlineCount,
-  phoneMode,
-  muted,
-  volume,
-  fightMeBanner,
-  onTogglePhoneMode,
-  onToggleMute,
-  onVolumeChange,
-  onEnterPit,
-  onOnlineQuick,
-  onOnlineBrawl,
-  onOpenFriends,
-  onOpenSpireMap,
+  lobbyMode,
+  selectedIslandSeed,
+  selectedBotCount,
+  onlinePlayers,
+  onlineConnected,
+  incomingInvite,
+  incomingGifts,
+  onSelectMode,
+  onSelectIslandSeed,
+  onSelectBotCount,
+  onStartMatch,
   onOpenWorkshop,
-  onStartTutorial,
-  onFightMeLaunch,
+  onOpenBattlePass,
+  onOpenFriends,
+  onOpenSettings,
+  onChallengeFriend,
+  onRespondInvite,
+  onClaimGifts,
+  onTriggerEmote,
+  chatMessages,
+  unreadChatCount,
+  wsPlayerId,
+  onSendChat,
+  onClearUnreadChat,
 }) => {
-  const stratum = STRATA.find((s) => s.id === selectedStratumId) ?? STRATA[0];
+  const [navTab, setNavTab] = useState<'play' | 'quests'>('play');
+  const [chatOpen, setChatOpen] = useState(false);
+  const { level, xpIntoLevel, xpNeededForNext, progressPct } = useMemo(
+    () => calculateLevelFromXp(profile.xp),
+    [profile.xp],
+  );
+  const xpPct = progressPct ?? Math.round((xpIntoLevel / Math.max(1, xpNeededForNext)) * 100);
+  const activeSkin = getSkinDef(profile.loadout.skinId);
+  const activePickaxe = PICKAXES.find((p) => p.id === profile.loadout.pickaxeId) ?? PICKAXES[0];
+  const activeGlider = GLIDERS.find((g) => g.id === profile.loadout.gliderId) ?? GLIDERS[0];
+  const activeEmote = EMOTES.find((e) => e.id === profile.loadout.emoteId) ?? EMOTES[0];
+  const activeModeMeta = DISCOVER_MODES.find((m) => m.id === lobbyMode) ?? DISCOVER_MODES[0];
+  const activePoi = ISLAND_POIS[Math.max(0, (selectedIslandSeed - 1) % ISLAND_POIS.length)];
+
+  const currentSeason = useMemo(() => getMonthlyBattlePassSeason(), []);
+  const claimedKeys = profile.claimedPassKeys ?? [];
+  const claimablePassCount = currentSeason.tiers.filter(
+    (t) =>
+      level >= t.requiredLevel &&
+      !claimedKeys.includes(getBattlePassClaimKey(currentSeason.seasonId, t.tier)),
+  ).length;
+
+  const onlineSquadFriends = profile.friends.filter((f) =>
+    onlinePlayers.some((op) => op.playerId === f.playerId || op.basePlayerId === f.playerId),
+  );
 
   return (
-    <div className="relative z-10 min-h-screen flex flex-col justify-between">
-      {/* Top Telemetry Bar */}
-      <header className="w-full border-b border-white/10 bg-[#0B0D11]/90 px-4 sm:px-6 py-3">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
-          {/* Fighter Identity & Rank */}
-          <div className="flex items-center gap-3">
-            <FighterAvatar loadout={profile.loadout} size={44} />
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-display text-xl font-extrabold text-white tracking-wide">
-                  {profile.callsign}
-                </span>
-                <span className="text-xs font-mono-tabular text-amber-400 font-bold">
-                  #{profile.spireRank}
-                </span>
-              </div>
-              <div className="text-xs text-slate-400 flex items-center gap-2">
-                <span>Stratum {stratum.id}: {stratum.name}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono-tabular text-slate-300">
-                  Apex Overlord: @ETERNAL_OVERLORD
-                </span>
-              </div>
-            </div>
-          </div>
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-5 select-none overflow-y-auto">
+      {/* Top Fortnite Lobby Navigation Bar */}
+      <header className="pointer-events-auto flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-sky-400/35 bg-[#081538]/92 p-1.5 shadow-xl">
+          <button
+            type="button"
+            onClick={() => setNavTab('play')}
+            className={`rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider cursor-pointer transition-colors ${
+              navTab === 'play'
+                ? 'bg-[#FACC15] text-[#09132B]'
+                : 'text-sky-100 hover:bg-[#142B68]'
+            }`}
+          >
+            PLAY
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenWorkshop('outfits')}
+            className="rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider text-sky-100 hover:bg-[#142B68] cursor-pointer"
+          >
+            LOCKER
+          </button>
+          <button
+            type="button"
+            onClick={onOpenBattlePass}
+            className="relative rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider text-sky-100 hover:bg-[#142B68] cursor-pointer flex items-center gap-1.5"
+          >
+            <Award className="w-4 h-4 text-[#FACC15]" />
+            BATTLE PASS
+            {claimablePassCount > 0 && (
+              <span className="rounded-full bg-[#FACC15] text-[#09132B] px-1.5 py-0.2 font-mono-tabular text-[10px] font-black">
+                {claimablePassCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenWorkshop('shop')}
+            className="rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider text-sky-100 hover:bg-[#142B68] cursor-pointer flex items-center gap-1.5"
+          >
+            <ShoppingBag className="w-4 h-4 text-sky-300" />
+            ITEM SHOP
+          </button>
+          <button
+            type="button"
+            onClick={() => setNavTab(navTab === 'quests' ? 'play' : 'quests')}
+            className={`rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider cursor-pointer transition-colors ${
+              navTab === 'quests'
+                ? 'bg-[#38BDF8] text-[#09132B]'
+                : 'text-sky-100 hover:bg-[#142B68]'
+            }`}
+          >
+            QUESTS
+          </button>
+          <button
+            type="button"
+            onClick={onOpenFriends}
+            className="rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider text-sky-100 hover:bg-[#142B68] cursor-pointer flex items-center gap-1.5 transition-colors"
+          >
+            <Users className="w-4 h-4 text-emerald-300" />
+            SQUAD ({profile.friends.length})
+          </button>
+          <button
+            type="button"
+            data-testid="lobby-chat-toggle"
+            onClick={() => {
+              setChatOpen((v) => {
+                const next = !v;
+                if (next) onClearUnreadChat();
+                return next;
+              });
+            }}
+            className={`relative rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider cursor-pointer flex items-center gap-1.5 transition-colors ${
+              chatOpen
+                ? 'bg-[#38BDF8] text-[#09132B]'
+                : 'text-sky-100 hover:bg-[#142B68]'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4" />
+            CHAT
+            {!chatOpen && unreadChatCount > 0 && (
+              <span className="rounded-full bg-[#FACC15] text-[#09132B] px-1.5 py-0.2 font-mono-tabular text-[10px] font-black">
+                {unreadChatCount}
+              </span>
+            )}
+          </button>
+        </div>
 
-          {/* Currencies + Audio + Phone Mode */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-4 rounded-lg border border-white/10 bg-[#12161F] px-3.5 py-1.5 text-xs font-mono-tabular">
-              <div>
-                <span className="text-slate-400 mr-1.5">SAFE CREDS</span>
-                <span className="text-amber-400 font-bold">{profile.safeCreds.toLocaleString()}</span>
-              </div>
-              <div className="h-3.5 w-px bg-white/10" />
-              <div>
-                <span className="text-slate-400 mr-1.5">EMERALDS</span>
-                <span className="text-emerald-400 font-bold">{profile.emeralds.toLocaleString()} ◈</span>
-              </div>
-            </div>
-
+        {/* Right Currency & Profile Strip */}
+        <div className="flex flex-wrap items-center gap-2">
+          {incomingGifts.length > 0 && (
             <button
               type="button"
-              onClick={onTogglePhoneMode}
-              className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-                phoneMode
-                  ? 'border-sky-400 bg-sky-400/15 text-sky-300'
-                  : 'border-white/15 bg-[#12161F] text-slate-300 hover:text-white'
-              }`}
-              title="Toggle Phone Mode On-Screen Touch Controls"
+              onClick={onClaimGifts}
+              className="rounded-xl border border-[#FACC15] bg-[#1B1707]/95 px-3 py-1.5 font-mono-tabular text-xs font-bold text-[#FACC15] flex items-center gap-1.5 cursor-pointer animate-pulse"
             >
-              <Smartphone className="w-3.5 h-3.5" />
-              Phone Mode {phoneMode ? 'ON' : 'OFF'}
+              <Gift className="w-4 h-4" />
+              Claim {incomingGifts.length} Gift{incomingGifts.length > 1 ? 's' : ''}
             </button>
+          )}
 
-            <div className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#12161F] px-2.5 py-1.5">
-              <button
-                type="button"
-                aria-label={muted ? 'Unmute Sound' : 'Mute Sound'}
-                onClick={onToggleMute}
-                className="text-slate-200 hover:text-amber-400 cursor-pointer"
-              >
-                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-              </button>
-              <input
-                type="range"
-                aria-label="Master Volume"
-                min={0}
-                max={1}
-                step={0.05}
-                value={muted ? 0 : volume}
-                onChange={(e) => onVolumeChange(Number(e.target.value))}
-                className="w-16 accent-amber-500 cursor-pointer"
-              />
+          <div className="rounded-xl border border-sky-400/35 bg-[#081538]/92 px-3 py-1.5 flex items-center gap-3 shadow-lg">
+            <div className="flex items-center gap-1.5" title="V-Bucks">
+              <span className="h-5 w-5 rounded-full bg-[#38BDF8] text-[#09132B] font-display text-xs font-black flex items-center justify-center">
+                V
+              </span>
+              <span className="font-mono-tabular text-xs sm:text-sm font-bold text-white">
+                {profile.vbucks.toLocaleString()}
+              </span>
+            </div>
+            <div className="h-4 w-px bg-sky-400/25" />
+            <div className="flex items-center gap-1.5" title="Gold Bars">
+              <span className="h-4 w-4 rounded bg-[#FACC15] text-[#09132B] font-display text-[10px] font-black flex items-center justify-center">
+                G
+              </span>
+              <span className="font-mono-tabular text-xs sm:text-sm font-bold text-[#FACC15]">
+                {profile.goldBars.toLocaleString()}
+              </span>
+            </div>
+            <div className="h-4 w-px bg-sky-400/25" />
+            <div className="flex items-center gap-1" title="Victory Crowns">
+              <Crown className="w-4 h-4 text-[#FACC15]" />
+              <span className="font-mono-tabular text-xs sm:text-sm font-bold text-white">
+                {profile.victoryCrowns}
+              </span>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="rounded-xl border border-sky-400/35 bg-[#081538]/92 p-2.5 text-sky-200 hover:text-white hover:border-[#FACC15] cursor-pointer"
+            aria-label="Settings"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
         </div>
       </header>
 
-      {/* Main Hero Lockup Over Live 3D Exhibition Duel */}
-      <main className="max-w-7xl mx-auto w-full px-4 sm:px-6 py-10 sm:py-16 flex flex-col justify-center min-h-[76vh]">
-        <div className="max-w-xl rounded-2xl border border-white/10 bg-[#0B0D11]/82 p-6 sm:p-8 shadow-2xl">
-          {/* Bespoke SVG Title Emblem */}
-          <div className="flex items-center gap-3 mb-3">
-            <svg viewBox="0 0 44 44" className="w-10 h-10 shrink-0" aria-hidden="true">
-              <polygon points="22,2 40,14 34,40 10,40 4,14" fill="#171B24" stroke="#F59E0B" strokeWidth="2.5" />
-              <polygon points="22,9 29,22 22,35 15,22" fill="#F59E0B" />
-              <circle cx="22" cy="22" r="3.5" fill="#0B0D11" />
-            </svg>
-            <div>
-              <h1 className="font-display text-5xl sm:text-6xl font-extrabold text-white tracking-tight leading-none">
-                IRON SPIRE
-              </h1>
-              <p className="text-xs font-mono-tabular text-amber-400 tracking-widest uppercase mt-1">
-                3D Third-Person Cyber-Forge Combat · 50 Strata
-              </p>
+      {/* Incoming Friend Duel Banner */}
+      {incomingInvite && (
+        <div className="pointer-events-auto self-center w-full max-w-md rounded-xl border-2 border-[#FACC15] bg-[#081538]/95 px-4 py-3 shadow-2xl flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <FighterAvatar loadout={incomingInvite.fromLoadout} size={40} />
+            <div className="min-w-0">
+              <div className="font-display text-lg font-bold text-white truncate">
+                {incomingInvite.fromCallsign} invites you to a 1v1!
+              </div>
+              <div className="text-[11px] font-mono-tabular text-sky-300">
+                LVL {incomingInvite.fromLevel}
+              </div>
             </div>
           </div>
-
-          <p className="text-sm text-slate-300 leading-relaxed mb-6">
-            Ascend 50 vertical cyber-forge strata in real-time 3D third-person arena combat. Shatter rival plating, master timed parries, warp across massive multi-tier crucibles, and claim Boss Emeralds.
-          </p>
-
-          {fightMeBanner && onFightMeLaunch && (
-            <div className="mb-5 rounded-xl border border-sky-400/50 bg-sky-500/15 p-3.5 flex items-center justify-between gap-3">
-              <div className="text-xs text-sky-200 font-semibold">{fightMeBanner}</div>
-              <button
-                type="button"
-                onClick={onFightMeLaunch}
-                className="px-3.5 py-2 rounded-lg bg-sky-400 text-[#0B0D11] font-display text-sm font-extrabold shrink-0 cursor-pointer"
-              >
-                Duel Challenger
-              </button>
-            </div>
-          )}
-
-          {/* Primary Action + Secondary Mode Grid */}
-          <div className="space-y-3">
+          <div className="flex gap-1.5 shrink-0">
             <button
               type="button"
-              data-start="true"
-              onClick={onEnterPit}
-              className="w-full rounded-xl bg-amber-500 hover:bg-amber-400 text-[#0B0D11] py-3.5 px-6 font-display text-2xl font-extrabold tracking-wide flex items-center justify-center gap-2.5 transition-colors cursor-pointer shadow-lg"
+              onClick={() => onRespondInvite(true)}
+              className="rounded-lg bg-[#FACC15] text-[#09132B] px-3 py-1.5 font-display text-sm font-black uppercase cursor-pointer"
             >
-              <Swords className="w-6 h-6" />
-              Enter The Pit — Stratum {stratum.id}
+              Accept
             </button>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={onOnlineQuick}
-                className="rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 text-white py-2.5 px-3 font-display text-lg font-bold flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Globe className="w-4 h-4 text-sky-400" />
-                Online 1v1 ({onlineCount})
-              </button>
-              <button
-                type="button"
-                onClick={onOnlineBrawl}
-                className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-white py-2.5 px-3 font-display text-lg font-bold flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Swords className="w-4 h-4 text-emerald-400" />
-                Huge Arena Brawl
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <button
-                type="button"
-                onClick={onOpenSpireMap}
-                className="rounded-lg border border-white/15 bg-[#12161F] hover:border-amber-500/50 text-slate-100 py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <MapIcon className="w-3.5 h-3.5 text-amber-400" />
-                The Spire ({profile.highestClearedStratum}/50)
-              </button>
-              <button
-                type="button"
-                onClick={onOpenWorkshop}
-                className="rounded-lg border border-white/15 bg-[#12161F] hover:border-amber-500/50 text-slate-100 py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Wrench className="w-3.5 h-3.5 text-amber-400" />
-                Rig Workshop
-              </button>
-              <button
-                type="button"
-                onClick={onOpenFriends}
-                className="rounded-lg border border-white/15 bg-[#12161F] hover:border-sky-400/50 text-slate-100 py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Users className="w-3.5 h-3.5 text-sky-400" />
-                Friends
-              </button>
-              <button
-                type="button"
-                onClick={onStartTutorial}
-                className="rounded-lg border border-white/15 bg-[#12161F] hover:border-emerald-400/50 text-slate-100 py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Cpu className="w-3.5 h-3.5 text-emerald-400" />
-                AI Tutorial
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-4 pt-3 border-t border-white/10 text-[11px] font-mono-tabular text-slate-400">
-            WASD Move · Space Jump · J/Click Strike · K/R-Click Kick · Shift Dash · F Parry · Enter to Start
+            <button
+              type="button"
+              onClick={() => onRespondInvite(false)}
+              className="rounded-lg border border-sky-400/30 text-sky-200 px-2.5 py-1.5 text-xs cursor-pointer"
+            >
+              Decline
+            </button>
           </div>
         </div>
-      </main>
+      )}
 
-      {/* Scrollable Below-the-Fold Combat Manual */}
-      <section
-        aria-label="How to Control and Fight"
-        className="w-full bg-[#0B0D11]/95 border-t border-white/10 px-4 sm:px-6 py-12"
-      >
-        <div className="max-w-6xl mx-auto">
-          <div className="flex items-center gap-2.5 mb-6">
-            <BookOpen className="w-5 h-5 text-amber-400" />
-            <h2 className="font-display text-3xl font-extrabold text-white">
-              HOW TO CONTROL &amp; FIGHT — COMBAT MANUAL
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 text-sm">
-            <div className="rounded-xl border border-white/10 bg-[#12161F] p-5">
-              <h3 className="font-display text-xl font-bold text-amber-400 mb-2">
-                Desktop 3D Controls
-              </h3>
-              <ul className="space-y-1.5 text-xs text-slate-300 font-mono-tabular">
-                <li>WASD / Arrows — 3D Movement</li>
-                <li>Mouse Drag / Q &amp; E — Orbit Camera</li>
-                <li>Spacebar — Jump (Hold for higher leap)</li>
-                <li>C — Drop through elevated catwalks</li>
-                <li>J / Z / Left-Click — Light Strike</li>
-                <li>K / X / Right-Click — Heavy Kick</li>
-                <li>L / Shift — Kinetic Dash</li>
-                <li>F — Timed Parry Shield (stuns attacker)</li>
-                <li>E — Activate Equipped Tactical Relic</li>
-                <li>P / Esc — Pause · R — Restart · M — Mute</li>
-              </ul>
+      {/* Middle / Bottom Split: Keep center 3D character clear! */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mt-auto">
+        {/* Left: Player Card, Equipped Gear, Emote & Quests or Discover */}
+        <div className="pointer-events-auto w-full lg:w-[390px] space-y-3">
+          {navTab === 'quests' ? (
+            <div className="rounded-2xl border border-sky-400/40 bg-[#081538]/92 p-4 shadow-2xl space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-2xl font-black italic uppercase text-white flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-[#FACC15]" />
+                  Daily Island Quests
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setNavTab('play')}
+                  className="text-xs font-mono-tabular text-sky-300 hover:text-white cursor-pointer"
+                >
+                  Back to Play
+                </button>
+              </div>
+              <div className="space-y-2">
+                {DAILY_QUESTS.map((q) => {
+                  const val =
+                    q.id === 'q_chests'
+                      ? profile.dailyProgress.chests
+                      : q.id === 'q_harvest'
+                      ? profile.dailyProgress.harvest
+                      : profile.dailyProgress.elims;
+                  const pct = Math.min(100, Math.round((val / q.target) * 100));
+                  const done = val >= q.target;
+                  return (
+                    <div
+                      key={q.id}
+                      className="rounded-xl border border-sky-400/25 bg-[#061029] p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-white flex items-center gap-1.5">
+                          {done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
+                          {q.title}
+                        </span>
+                        <span className="font-mono-tabular text-[#FACC15] font-bold">
+                          {q.reward}
+                        </span>
+                      </div>
+                      <div className="mt-2 h-1.5 rounded-full bg-[#0E245E] overflow-hidden">
+                        <div
+                          className={`h-full ${done ? 'bg-emerald-400' : 'bg-[#38BDF8]'}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <div className="mt-1 text-[10px] font-mono-tabular text-sky-300">
+                        {Math.min(val, q.target)} / {q.target}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
+          ) : (
+            <div className="rounded-2xl border border-sky-400/40 bg-[#081538]/92 p-4 shadow-2xl space-y-3">
+              {/* Player Identity & XP Progress */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <FighterAvatar loadout={profile.loadout} size={50} />
+                  <div className="min-w-0">
+                    <div className="font-display text-2xl font-black italic uppercase text-white truncate leading-none">
+                      {profile.callsign}
+                    </div>
+                    <div className="text-[11px] font-mono-tabular text-sky-200 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="text-[#FACC15] font-bold whitespace-nowrap">LVL {level}</span>
+                      <span>·</span>
+                      <span className="whitespace-nowrap">{profile.wins} Wins</span>
+                      <span>·</span>
+                      <span className="whitespace-nowrap">{profile.elims} Elims</span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onTriggerEmote}
+                  className="rounded-lg border border-sky-400/40 bg-[#142B68] hover:bg-[#FACC15] hover:text-[#09132B] px-3 py-1.5 font-display text-sm font-extrabold uppercase text-white cursor-pointer shrink-0"
+                  title="Dance on Lobby Pedestal"
+                >
+                  {activeEmote.name}
+                </button>
+              </div>
 
-            <div className="rounded-xl border border-white/10 bg-[#12161F] p-5">
-              <h3 className="font-display text-xl font-bold text-sky-400 mb-2">
-                Phone Mode &amp; Arena Mechanics
-              </h3>
-              <p className="text-xs text-slate-300 leading-relaxed mb-3">
-                Phone Mode auto-activates on touch devices (or toggle it in the top bar) to unlock responsive dual-thumb 3D movement and combat controls.
-              </p>
-              <ul className="space-y-1.5 text-xs text-slate-300">
-                <li>
-                  <span className="text-sky-400 font-semibold">Warp Portals:</span> Step into paired glowing energy gates to flank across quadrants or ascend upper catwalks instantly.
-                </li>
-                <li>
-                  <span className="text-emerald-400 font-semibold">Repair Orbs:</span> Periodic glowing emerald crystals restore +22 HP on pickup.
-                </li>
-              </ul>
-            </div>
+              <div className="h-1.5 rounded-full bg-[#061029] overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-[#38BDF8] to-[#FACC15]"
+                  style={{ width: `${xpPct}%` }}
+                />
+              </div>
 
-            <div className="rounded-xl border border-white/10 bg-[#12161F] p-5">
-              <h3 className="font-display text-xl font-bold text-emerald-400 mb-2">
-                Breakable Armor &amp; Boss Emeralds
-              </h3>
-              <ul className="space-y-2 text-xs text-slate-300 leading-relaxed">
-                <li>
-                  <span className="text-white font-semibold">Breakable Armor:</span> Dropping below 35% HP visibly shatters your equipped body armor plating mid-match.
-                </li>
-                <li>
-                  <span className="text-amber-400 font-semibold">Cash Out vs Double Down:</span> Bank Pocket Creds safely after a win, or Double Down (up to 8x) carrying 65% HP into the next match.
-                </li>
-                <li>
-                  <span className="text-emerald-400 font-semibold">Boss Emeralds &amp; Relics:</span> Win 3 duels on a stratum to unlock its Boss. Defeating Bosses awards Emeralds ◈ for Vault Relics &amp; cosmetics.
-                </li>
-              </ul>
+              {/* Active Equipped Summary */}
+              <div className="grid grid-cols-3 gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => onOpenWorkshop('outfits')}
+                  className="rounded-lg border border-sky-400/25 bg-[#061029] hover:border-[#FACC15] p-2 text-left cursor-pointer"
+                >
+                  <div className="text-[9px] font-mono-tabular uppercase text-sky-300">Outfit</div>
+                  <div className="font-bold text-white truncate">{activeSkin.name}</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenWorkshop('gear')}
+                  className="rounded-lg border border-sky-400/25 bg-[#061029] hover:border-[#FACC15] p-2 text-left cursor-pointer"
+                >
+                  <div className="text-[9px] font-mono-tabular uppercase text-sky-300">Pickaxe</div>
+                  <div className="font-bold text-white truncate">{activePickaxe.name}</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenWorkshop('gear')}
+                  className="rounded-lg border border-sky-400/25 bg-[#061029] hover:border-[#FACC15] p-2 text-left cursor-pointer"
+                >
+                  <div className="text-[9px] font-mono-tabular uppercase text-sky-300">Glider</div>
+                  <div className="font-bold text-white truncate">{activeGlider.name}</div>
+                </button>
+              </div>
+
+              {/* Online Squad Quick Challenge */}
+              {onlineSquadFriends.length > 0 && (
+                <div className="pt-2 border-t border-sky-400/20 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-emerald-300 font-semibold flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                    {onlineSquadFriends[0].callsign} Online
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onChallengeFriend(onlineSquadFriends[0].playerId)}
+                    className="rounded bg-[#1D4ED8] hover:bg-[#FACC15] hover:text-[#09132B] px-2.5 py-1 text-[11px] font-bold uppercase text-white cursor-pointer"
+                  >
+                    Invite 1v1
+                  </button>
+                </div>
+              )}
             </div>
-          </div>
+          )}
         </div>
-      </section>
+
+        {/* Right: Discover 4 Official Modes + Drop POI + PLAY Button */}
+        <div className="pointer-events-auto w-full lg:w-[440px] rounded-2xl border border-sky-400/45 bg-[#081538]/92 p-4 shadow-2xl space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-mono-tabular uppercase tracking-widest text-[#FACC15] font-bold flex items-center gap-1.5">
+              <Compass className="w-3.5 h-3.5" />
+              Discover · By Epic
+            </span>
+            <span className="text-[11px] font-mono-tabular text-sky-200 flex items-center gap-1">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  onlineConnected ? 'bg-emerald-400' : 'bg-sky-400'
+                }`}
+              />
+              {onlineConnected ? `${onlinePlayers.length} Online` : 'Island Ready'}
+            </span>
+          </div>
+
+          {/* ONLY the 4 Official Modes */}
+          <div className="grid grid-cols-2 gap-2">
+            {DISCOVER_MODES.map((m) => {
+              const selected = lobbyMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onSelectMode(m.id)}
+                  className={`rounded-xl border-2 p-2.5 text-left cursor-pointer transition-all bg-gradient-to-br ${
+                    m.accent
+                  } ${
+                    selected
+                      ? 'border-[#FACC15] ring-2 ring-[#FACC15]/40'
+                      : 'border-sky-400/25 opacity-85 hover:opacity-100'
+                  }`}
+                >
+                  <div className="font-display text-lg font-black italic uppercase text-white leading-tight">
+                    {m.title}
+                  </div>
+                  <div className="text-[10px] font-mono-tabular text-sky-200/90 mt-0.5 truncate">
+                    {m.badge}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Selected Mode Details + Drop POI + Lobby Bot Count */}
+          <div className="rounded-xl border border-sky-400/25 bg-[#061029] p-3 space-y-2.5">
+            <div className="text-xs text-sky-100">{activeModeMeta.subtitle}</div>
+
+            {lobbyMode !== 'tutorial' && (
+              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-sky-400/15">
+                <div>
+                  <label className="text-[10px] font-mono-tabular uppercase text-sky-300 flex items-center gap-1 mb-1">
+                    <MapPin className="w-3 h-3 text-[#FACC15]" />
+                    Island POI Focus
+                  </label>
+                  <select
+                    value={selectedIslandSeed}
+                    onChange={(e) => onSelectIslandSeed(Number(e.target.value))}
+                    className="w-full rounded-lg border border-sky-400/30 bg-[#0D2154] px-2 py-1 text-xs font-semibold text-white"
+                  >
+                    {ISLAND_POIS.map((poi, idx) => (
+                      <option key={poi.id} value={idx + 1}>
+                        {poi.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-mono-tabular uppercase text-sky-300 flex items-center gap-1 mb-1">
+                    <Swords className="w-3 h-3 text-sky-300" />
+                    Lobby Players
+                  </label>
+                  <select
+                    value={selectedBotCount}
+                    onChange={(e) => onSelectBotCount(Number(e.target.value))}
+                    className="w-full rounded-lg border border-sky-400/30 bg-[#0D2154] px-2 py-1 text-xs font-semibold text-white"
+                  >
+                    <option value={3}>4 Players (Solo Quick)</option>
+                    <option value={7}>8 Players (Standard)</option>
+                    <option value={11}>12 Players (Full Island)</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            <div className="text-[10px] font-mono-tabular text-sky-300/85 flex items-center justify-between">
+              <span className="flex items-center gap-1">
+                {lobbyMode === 'zero_build' ? (
+                  <Shield className="w-3 h-3 text-sky-300" />
+                ) : (
+                  <Zap className="w-3 h-3 text-[#FACC15]" />
+                )}
+                Start: Pickaxe Only · Empty Slots
+              </span>
+              <span>{activePoi.name}</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onStartMatch}
+            className="w-full rounded-xl bg-[#FACC15] hover:bg-[#FDE047] text-[#09132B] py-3.5 font-display text-3xl font-black italic uppercase tracking-wider shadow-[0_10px_28px_rgba(250,204,21,0.38)] flex items-center justify-center gap-2.5 cursor-pointer transition-transform active:scale-[0.99]"
+          >
+            <Play className="w-6 h-6 fill-current" />
+            PLAY!
+          </button>
+        </div>
+      </div>
+
+      {/* Collapsible Between-Match Lobby & Squad Chat Drawer */}
+      {chatOpen && (
+        <div className="pointer-events-auto fixed bottom-4 left-4 right-4 sm:left-5 sm:right-auto sm:w-[400px] z-30">
+          <ChatPanel
+            messages={chatMessages}
+            currentPlayerId={wsPlayerId}
+            currentBasePlayerId={profile.playerId}
+            onlineCount={Math.max(1, onlinePlayers.length)}
+            squadCount={profile.friends.length}
+            onlineConnected={onlineConnected}
+            defaultChannel="global"
+            compact
+            onSendMessage={(ch, text) => {
+              onClearUnreadChat();
+              onSendChat(ch, text);
+            }}
+            onClose={() => setChatOpen(false)}
+          />
+        </div>
+      )}
     </div>
   );
 };

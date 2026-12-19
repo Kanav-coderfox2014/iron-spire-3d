@@ -1,225 +1,235 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { animateFighterRig, buildFighterRig3D, FighterPose, FighterRig3D } from '../game/threeFighter';
 import { FighterLoadout } from '../game/types';
+import { animateFighterRig, buildFighterRig3D, FighterRig3D } from '../game/threeFighter';
+import { createSafeWebGLRenderer, detectSoftwareGl } from '../game/webglSupport';
+import { FighterAvatar } from './FighterAvatar';
 
 interface FighterPreview3DProps {
   loadout: FighterLoadout;
-  view?: 'side' | 'front' | 'back';
-  pose?: FighterPose;
-  shattered?: boolean;
+  width?: number;
   height?: number;
+  interactive?: boolean;
+  pose?: 'idle' | 'emote' | 'pickaxe' | 'glider';
   className?: string;
-}
-
-function detectSoftwareGl(): boolean {
-  try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
 }
 
 export const FighterPreview3D: React.FC<FighterPreview3DProps> = ({
   loadout,
-  view = 'front',
+  width = 240,
+  height = 290,
+  interactive = true,
   pose = 'idle',
-  shattered = false,
-  height = 300,
   className = '',
 }) => {
-  const mountRef = useRef<HTMLDivElement | null>(null);
-  const stateRef = useRef({ loadout, view, pose, shattered });
-  stateRef.current = { loadout, view, pose, shattered };
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const rigRef = useRef<FighterRig3D | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const yawRef = useRef(0.2);
+  const draggingRef = useRef(false);
+  const lastXRef = useRef(0);
+  const poseRef = useRef(pose);
+  const emoteIdRef = useRef(loadout.emoteId);
+  const [fallbackActive, setFallbackActive] = useState(false);
 
-  const rigApiRef = useRef<{
-    rebuildRig: () => void;
-    updateCameraView: () => void;
-  } | null>(null);
+  poseRef.current = pose;
+  emoteIdRef.current = loadout.emoteId;
 
   useEffect(() => {
-    const container = mountRef.current;
+    const container = containerRef.current;
     if (!container) return;
 
     const isSoftwareGl = detectSoftwareGl();
-    const w = container.clientWidth || 320;
-    const h = container.clientHeight || height;
-
-    const renderer = new THREE.WebGLRenderer({
+    const renderer = createSafeWebGLRenderer({
       antialias: !isSoftwareGl,
       alpha: true,
-      powerPreference: 'high-performance',
     });
+    if (!renderer) {
+      setFallbackActive(true);
+      return;
+    }
+
+    setFallbackActive(false);
+    const scene = new THREE.Scene();
+    sceneRef.current = scene;
+
+    const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 40);
+    camera.position.set(0, 1.38, 3.65);
+    camera.lookAt(0, 1.06, 0);
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSoftwareGl ? 1 : 2));
+    renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.28;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(w, h);
+    renderer.toneMappingExposure = 1.15;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    scene.environmentIntensity = 0.72;
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(37, w / h, 0.1, 40);
-    camera.position.set(0.4, 1.35, 3.6);
-    camera.lookAt(0, 1.05, 0);
-
-    const hemi = new THREE.HemisphereLight('#BAE6FD', '#7C2D12', 1.25);
+    const hemi = new THREE.HemisphereLight('#E0F2FE', '#1D4ED8', 1.25);
     scene.add(hemi);
-    const key = new THREE.DirectionalLight('#FFF3E0', 2.25);
-    key.position.set(2.5, 4.5, 3.8);
+    const key = new THREE.DirectionalLight('#FFFBEB', 2.2);
+    key.position.set(2.5, 4.2, 3.5);
     scene.add(key);
-    const fill = new THREE.DirectionalLight('#FDE68A', 0.85);
-    fill.position.set(-2.5, 1.6, 2.8);
-    scene.add(fill);
-    const rim = new THREE.DirectionalLight('#38BDF8', 1.25);
-    rim.position.set(-2.5, 2.5, -3);
+    const rim = new THREE.DirectionalLight('#38BDF8', 1.1);
+    rim.position.set(-2.5, 2.8, -2.5);
     scene.add(rim);
 
-    // Sleek cyber-forge turntable pedestal
-    const pedestalGeo = new THREE.CylinderGeometry(1.05, 1.18, 0.14, 24);
-    const pedestalMat = new THREE.MeshStandardMaterial({
-      color: '#19202B',
-      roughness: 0.35,
-      metalness: 0.78,
+    // Bright Fortnite Locker pedestal
+    const pedGeo = new THREE.CylinderGeometry(0.95, 1.08, 0.12, 32);
+    const pedMat = new THREE.MeshStandardMaterial({
+      color: '#1E3A8A',
+      emissive: '#2563EB',
+      emissiveIntensity: 0.35,
+      metalness: 0.4,
+      roughness: 0.4,
     });
-    const pedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
-    pedestal.position.y = -0.07;
-    scene.add(pedestal);
+    const ped = new THREE.Mesh(pedGeo, pedMat);
+    ped.position.y = -0.06;
+    scene.add(ped);
 
-    const ringGeo = new THREE.RingGeometry(0.95, 1.04, 32);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: '#F59E0B',
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.65,
-    });
+    const ringGeo = new THREE.RingGeometry(0.84, 0.94, 32);
+    const ringMat = new THREE.MeshBasicMaterial({ color: '#38BDF8', side: THREE.DoubleSide });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.005;
+    ring.position.y = 0.01;
     scene.add(ring);
 
-    let activeRig: FighterRig3D | null = null;
-    const rebuildRig = () => {
-      if (activeRig) {
-        scene.remove(activeRig.root);
-        activeRig.dispose();
-      }
-      activeRig = buildFighterRig3D(stateRef.current.loadout);
-      activeRig.setArmorBroken(stateRef.current.shattered);
-      scene.add(activeRig.root);
-    };
+    const rig = buildFighterRig3D(loadout);
+    rig.setActiveTool(poseRef.current === 'pickaxe' ? 'pickaxe' : 'heal');
+    rig.gliderGroup.visible = poseRef.current === 'glider';
+    rigRef.current = rig;
+    scene.add(rig.root);
 
-    const updateCameraView = () => {
-      const v = stateRef.current.view;
-      if (v === 'side') {
-        camera.position.set(3.55, 1.28, 0.35);
-      } else if (v === 'back') {
-        camera.position.set(0.35, 1.32, -3.55);
-      } else {
-        camera.position.set(0.45, 1.32, 3.55);
-      }
-      camera.lookAt(0, 1.05, 0);
-    };
-
-    rigApiRef.current = { rebuildRig, updateCameraView };
-    rebuildRig();
-    updateCameraView();
-
-    let destroyed = false;
     let frameId = 0;
-    let t = 0;
-    let last = performance.now();
+    let timerId = 0;
+    let disposed = false;
+    const start = performance.now();
+    let prevNow = start;
 
-    const afterDraw = (cb: () => void) => {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      const poll = () => {
-        if (destroyed) return;
-        const st = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (st === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
-        } else {
-          if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 90);
-        }
-      };
-      frameId = window.setTimeout(poll, 5);
-    };
-
-    const tick = () => {
-      if (destroyed) return;
+    const renderTick = () => {
+      if (disposed) return;
       const now = performance.now();
-      const dt = Math.min((now - last) / 1000, 0.05);
-      last = now;
-      t += dt;
-
+      const dt = Math.min(0.05, Math.max(0.001, (now - prevNow) / 1000));
+      prevNow = now;
+      const t = (now - start) / 1000;
+      const activeRig = rigRef.current;
       if (activeRig) {
-        const p = stateRef.current.pose;
-        const progress =
-          p === 'light' || p === 'heavy'
-            ? 0.22 + 0.56 * (0.5 - 0.5 * Math.cos(t * 3.4))
-            : 0;
-        animateFighterRig(activeRig, p, t, t * 5.2, progress, Math.floor(t * 0.8) % 2);
-        activeRig.setArmorBroken(stateRef.current.shattered);
+        if (!draggingRef.current) {
+          yawRef.current += 0.34 * dt;
+        }
+        activeRig.root.rotation.y = yawRef.current;
+        const p = poseRef.current;
+        if (p === 'emote') {
+          animateFighterRig(activeRig, 'emote', t, 0, 0, 0, emoteIdRef.current, dt);
+        } else if (p === 'pickaxe') {
+          animateFighterRig(activeRig, 'pickaxe', t, 0, 0.45, 0, emoteIdRef.current, dt);
+        } else if (p === 'glider') {
+          animateFighterRig(activeRig, 'glider', t, 0, 0, 0, emoteIdRef.current, dt);
+        } else {
+          animateFighterRig(activeRig, 'idle', t, 0, 0, 0, emoteIdRef.current, dt);
+        }
       }
-
       renderer.render(scene, camera);
-      if (isSoftwareGl) afterDraw(tick);
-      else frameId = requestAnimationFrame(tick);
+
+      if (isSoftwareGl) {
+        const gl = renderer.getContext() as WebGL2RenderingContext;
+        if (gl && !gl.isContextLost() && gl.fenceSync) {
+          const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          if (sync) {
+            gl.flush();
+            const poll = () => {
+              if (disposed) {
+                gl.deleteSync(sync);
+                return;
+              }
+              const s = gl.clientWaitSync(sync, 0, 0);
+              if (s === gl.WAIT_FAILED || s === gl.ALREADY_SIGNALED || s === gl.CONDITION_SATISFIED) {
+                gl.deleteSync(sync);
+                frameId = requestAnimationFrame(renderTick);
+              } else {
+                timerId = window.setTimeout(poll, 0);
+              }
+            };
+            timerId = window.setTimeout(poll, 0);
+            return;
+          }
+        }
+      }
+      frameId = requestAnimationFrame(renderTick);
     };
 
-    tick();
-
-    const ro = new ResizeObserver(() => {
-      if (!container || destroyed) return;
-      const nw = container.clientWidth || 320;
-      const nh = container.clientHeight || height;
-      camera.aspect = nw / nh;
-      camera.updateProjectionMatrix();
-      renderer.setSize(nw, nh);
-    });
-    ro.observe(container);
+    frameId = requestAnimationFrame(renderTick);
 
     return () => {
-      destroyed = true;
+      disposed = true;
       cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
-      ro.disconnect();
-      if (activeRig) activeRig.dispose();
-      pedestalGeo.dispose();
-      pedestalMat.dispose();
+      clearTimeout(timerId);
+      if (rigRef.current) {
+        scene.remove(rigRef.current.root);
+        rigRef.current.dispose();
+        rigRef.current = null;
+      }
+      pedGeo.dispose();
+      pedMat.dispose();
       ringGeo.dispose();
       ringMat.dispose();
+      envTex.dispose();
       renderer.dispose();
     };
-  }, [height]);
+  }, [width, height]);
 
   useEffect(() => {
-    rigApiRef.current?.rebuildRig();
-  }, [loadout]);
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (rigRef.current) {
+      scene.remove(rigRef.current.root);
+      rigRef.current.dispose();
+    }
+    const nextRig = buildFighterRig3D(loadout);
+    nextRig.setActiveTool(pose === 'pickaxe' ? 'pickaxe' : 'heal');
+    nextRig.gliderGroup.visible = pose === 'glider';
+    rigRef.current = nextRig;
+    scene.add(nextRig.root);
+  }, [loadout, pose]);
 
-  useEffect(() => {
-    rigApiRef.current?.updateCameraView();
-  }, [view]);
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (!interactive) return;
+    draggingRef.current = true;
+    lastXRef.current = e.clientX;
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!interactive || !draggingRef.current) return;
+    const dx = e.clientX - lastXRef.current;
+    lastXRef.current = e.clientX;
+    yawRef.current += dx * 0.015;
+  };
+  const onPointerUp = () => {
+    draggingRef.current = false;
+  };
 
   return (
     <div
-      ref={mountRef}
-      style={{ height }}
-      className={`w-full relative rounded-lg overflow-hidden bg-gradient-to-b from-[#131822] to-[#0B0D11] border border-white/10 ${className}`}
-      data-testid="fighter-preview-3d"
-    />
+      ref={containerRef}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerLeave={onPointerUp}
+      style={{ width, height }}
+      className={`relative select-none flex items-center justify-center ${interactive ? 'cursor-grab active:cursor-grabbing' : ''} ${className}`}
+      title={interactive ? 'Drag to rotate Outfit' : undefined}
+    >
+      {fallbackActive && (
+        <div className="flex flex-col items-center justify-center w-full h-full rounded-xl bg-gradient-to-b from-[#173A8B]/60 to-[#091538]/90 border border-sky-400/25">
+          <FighterAvatar loadout={loadout} size={Math.round(Math.min(width, height) * 0.56)} />
+        </div>
+      )}
+    </div>
   );
 };

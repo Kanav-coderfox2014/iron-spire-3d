@@ -10,8 +10,8 @@
 
   html,
   body {
-    background-color: #0B0D11;
-    color: #F1F5F9;
+    background-color: #081229;
+    color: #F8FAFC;
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
   }
@@ -25,6 +25,33 @@
 .font-mono-tabular {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.fn-skew {
+  transform: skewX(-7deg);
+}
+
+.fn-unskew {
+  transform: skewX(7deg);
+}
+
+.rarity-common {
+  border-color: #9CA3AF;
+}
+.rarity-uncommon {
+  border-color: #4ADE80;
+}
+.rarity-rare {
+  border-color: #60A5FA;
+}
+.rarity-epic {
+  border-color: #C084FC;
+}
+.rarity-legendary {
+  border-color: #FBBF24;
+}
+.rarity-mythic {
+  border-color: #FDE047;
 }
 
 @keyframes modalEnter {
@@ -58,8 +85,34 @@
   }
 }
 
+@keyframes floatUpFade {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -20%) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -140%) scale(0.92);
+  }
+}
+
+@keyframes panelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .animate-modal-enter {
   animation: modalEnter 260ms var(--ease-expo) both;
+}
+
+.animate-panel-enter {
+  animation: panelEnter 220ms var(--ease-expo) both;
 }
 
 .animate-banner-in {
@@ -70,27 +123,33 @@
   animation: portalFlash 380ms var(--ease-expo) forwards;
 }
 
+.animate-dmg-float {
+  animation: floatUpFade 850ms var(--ease-expo) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-modal-enter,
+  .animate-panel-enter,
   .animate-banner-in,
-  .animate-portal-flash {
+  .animate-portal-flash,
+  .animate-dmg-float {
     animation: none !important;
     transition: none !important;
   }
 }
 
-/* Custom sleek dark scrollbar */
+/* Custom sleek Fortnite blue scrollbar */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
 }
 ::-webkit-scrollbar-track {
-  background: #0B0D11;
+  background: #081229;
 }
 ::-webkit-scrollbar-thumb {
-  background: #272D3B;
-  border-radius: 3px;
+  background: #1D4ED8;
+  border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #F59E0B;
+  background: #FACC15;
 }

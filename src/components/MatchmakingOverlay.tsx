@@ -1,150 +1,105 @@
 import React from 'react';
-import { X } from 'lucide-react';
-import { STRATA } from '../game/catalog';
-import { MatchParticipant } from '../game/types';
+import { Loader2, Radar, Users, X } from 'lucide-react';
+import { LobbyPlayMode, MatchParticipant } from '../game/types';
 import { FighterAvatar } from './FighterAvatar';
 
 interface MatchmakingOverlayProps {
-  mode: 'online_quick' | 'online_brawl';
-  stratumId: number;
-  secondsRemaining: number;
-  roster: MatchParticipant[];
-  phaseLabel: string;
+  visible: boolean;
+  mode: LobbyPlayMode;
+  onlineCount: number;
+  participants: MatchParticipant[];
+  countdownSeconds: number;
   onCancel: () => void;
-  onDeployNow: () => void;
 }
 
+const MODE_LABELS: Record<LobbyPlayMode, string> = {
+  battle_royale: 'Battle Royale · Solo',
+  zero_build: 'Zero Build · Solo',
+  reload: 'Reload · Reboot Active',
+  tutorial: 'Training Island',
+};
+
 export const MatchmakingOverlay: React.FC<MatchmakingOverlayProps> = ({
+  visible,
   mode,
-  stratumId,
-  secondsRemaining,
-  roster,
-  phaseLabel,
+  onlineCount,
+  participants,
+  countdownSeconds,
   onCancel,
-  onDeployNow,
 }) => {
-  const stratum = STRATA.find((s) => s.id === stratumId) ?? STRATA[0];
-  const progressPct = Math.min(100, Math.max(8, ((10 - secondsRemaining) / 10) * 100));
+  if (!visible) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B0D11]/95 p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Arena Matchmaking"
+      aria-label="Matchmaking Queue"
     >
-      <div className="animate-modal-enter w-full max-w-3xl rounded-xl border border-white/15 bg-[#12161F] shadow-2xl overflow-hidden">
-        {/* Header Bar */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-[#0E1118]">
+      <div className="animate-modal-enter w-full max-w-lg rounded-2xl border-2 border-sky-400/50 bg-gradient-to-b from-[#0E245E] to-[#081229] p-6 shadow-2xl">
+        <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-mono-tabular uppercase tracking-widest text-sky-400">
-              {mode === 'online_brawl' ? 'Huge 3D Arena · 4-Fighter Pit Brawl' : 'Online 1v1 Quick Match'}
-            </p>
-            <h2 className="font-display text-3xl font-extrabold text-white tracking-wide">
-              STRATUM {stratum.id}: {stratum.name.toUpperCase()}
+            <div className="inline-flex items-center gap-2 text-xs font-mono-tabular uppercase tracking-widest text-[#FACC15] font-bold">
+              <Radar className="w-4 h-4 animate-spin" />
+              Preparing Battle Bus
+            </div>
+            <h2 className="font-display text-3xl font-black italic uppercase text-white mt-1">
+              {MODE_LABELS[mode]}
             </h2>
           </div>
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-300 hover:text-white hover:border-white/30 flex items-center gap-1.5 cursor-pointer"
+            className="rounded-lg border border-sky-400/30 bg-[#0D2154] p-2 text-sky-200 hover:text-white cursor-pointer"
+            aria-label="Cancel Matchmaking"
           >
             <X className="w-4 h-4" />
-            Cancel
           </button>
         </div>
 
-        {/* Body */}
-        <div className="p-6 space-y-6">
-          {/* Arena Summary Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-white/10 bg-[#0B0D11] px-4 py-3 text-xs text-slate-300">
-            <div className="flex items-center gap-3">
-              <span className="font-semibold text-amber-400">{stratum.floors} Vertical Floors</span>
-              <span aria-hidden="true">·</span>
-              <span>{stratum.portalCount} Warp Portals</span>
-              <span aria-hidden="true">·</span>
-              <span>Hazard: {stratum.hazardLabel}</span>
-            </div>
-            <div className="font-mono-tabular text-sky-300">
-              Deploying in {Math.max(0, secondsRemaining)}s
-            </div>
+        <div className="mt-4 rounded-xl border border-sky-400/25 bg-[#061029] p-3.5 flex items-center justify-between">
+          <div className="flex items-center gap-2.5 text-sm text-sky-100">
+            <Loader2 className="w-4 h-4 text-[#FACC15] animate-spin" />
+            <span>
+              {countdownSeconds > 0
+                ? `Boarding Battle Bus in ${countdownSeconds}s...`
+                : 'Loading Fortnite Island...'}
+            </span>
           </div>
+          <span className="font-mono-tabular text-xs text-sky-300 flex items-center gap-1">
+            <Users className="w-3.5 h-3.5" />
+            {onlineCount} Online
+          </span>
+        </div>
 
-          {/* Fighter Roster Cards */}
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Arena Combatant Roster
-              </span>
-              <span className="text-xs font-mono-tabular text-emerald-400">
-                {roster.length} / {mode === 'online_brawl' ? 4 : 2} Fighters Locked
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {roster.map((fighter) => (
-                <div
-                  key={fighter.id}
-                  className={`flex items-center gap-3.5 rounded-lg border p-3.5 ${
-                    fighter.isLocalPlayer
-                      ? 'border-amber-500/45 bg-amber-500/10'
-                      : 'border-white/10 bg-[#0B0D11]'
-                  }`}
-                >
-                  <FighterAvatar loadout={fighter.loadout} size={48} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-display text-xl font-bold text-white truncate">
-                        {fighter.callsign}
-                      </span>
-                      <span className="text-xs font-mono-tabular text-amber-400 shrink-0">
-                        Rank #{fighter.spireRank}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-400 mt-0.5 flex items-center gap-2">
-                      <span>{fighter.loadout.frame === 'girl' ? 'Girl Frame' : 'Boy Frame'}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{fighter.isLocalPlayer ? 'You' : 'Ready'}</span>
-                    </div>
+        {participants.length > 0 && (
+          <div className="mt-4 grid grid-cols-2 gap-2 max-h-52 overflow-y-auto">
+            {participants.slice(0, 6).map((p) => (
+              <div
+                key={p.id}
+                className="rounded-lg border border-sky-400/25 bg-[#09183F] p-2 flex items-center gap-2.5"
+              >
+                <FighterAvatar loadout={p.loadout} size={36} />
+                <div className="min-w-0">
+                  <div className="font-display text-sm font-bold text-white truncate">
+                    {p.callsign}
+                  </div>
+                  <div className="text-[10px] font-mono-tabular text-sky-300">
+                    LVL {p.accountLevel} {p.isLocalPlayer ? '· YOU' : ''}
                   </div>
                 </div>
-              ))}
-
-              {roster.length < (mode === 'online_brawl' ? 4 : 2) && (
-                <div className="flex items-center justify-center rounded-lg border border-dashed border-white/15 bg-[#0B0D11]/60 p-4 text-xs text-slate-400">
-                  Scanning Spire relay for challenger...
-                </div>
-              )}
-            </div>
+              </div>
+            ))}
           </div>
+        )}
 
-          {/* Clean Matchmaking Progress Bar */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-300 font-medium">{phaseLabel}</span>
-              <span className="font-mono-tabular text-amber-400">{Math.round(progressPct)}%</span>
-            </div>
-            <div className="h-2.5 w-full rounded-full bg-[#0B0D11] border border-white/10 overflow-hidden">
-              <div
-                className="h-full bg-amber-500 transition-all duration-300"
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between pt-2">
-            <p className="text-xs text-slate-400">
-              Searching live online players first; open slots auto-fill with ranked arena challengers after countdown.
-            </p>
-            <button
-              type="button"
-              onClick={onDeployNow}
-              className="rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0B0D11] px-4 py-2 font-display text-base font-extrabold tracking-wide whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Launch Now
-            </button>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="mt-5 w-full rounded-xl border border-sky-400/35 bg-[#0D2154] hover:border-red-400 text-sky-100 py-2.5 text-xs font-bold uppercase tracking-wider cursor-pointer"
+        >
+          Cancel Matchmaking
+        </button>
       </div>
     </div>
   );

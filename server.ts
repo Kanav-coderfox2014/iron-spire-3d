@@ -4,18 +4,50 @@ import http from 'http';
 import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
-import { DEFAULT_LOADOUT, STRATA } from './src/game/catalog';
-import { computeFighterStats, generateArenaLayout } from './src/game/rules';
-import { FighterLoadout, GiftBundle, GiftItem } from './src/game/types';
+import { DEFAULT_LOADOUT } from './src/game/catalog';
+import {
+  appendUniqueChatMessage,
+  applyFortniteConsumable,
+  applyHealConsumable,
+  applyShieldAndHpDamage,
+  computeFighterStats,
+  computeNextLaserRadius,
+  createStartingCombatState,
+  findAimAssistTarget,
+  generateArenaLayout,
+  getBuildPieceSurfaceY,
+  getGunDef,
+  getTerrainHeightAt,
+  LASER_MIN_RADIUS,
+  LASER_SHRINK_PER_SEC,
+  performMagReload,
+  resolveBuildPieceHorizontal,
+  sanitizeChatText,
+  sanitizeLoadout,
+  traceBulletSegment,
+} from './src/game/rules';
+import {
+  BuildShape,
+  BuiltWallSegment,
+  ChatChannel,
+  ChatMessage,
+  FighterLoadout,
+  GiftBundle,
+  GiftItem,
+  GunId,
+  HealItemId,
+  LootPickupMode,
+  LootSpawn,
+  MovementItemId,
+} from './src/game/types';
 
 interface StoredPlayer {
   playerId: string;
   friendCode: string;
   callsign: string;
-  spireRank: number;
-  stratum: number;
+  accountLevel: number;
   loadout: FighterLoadout;
-  friends: string[]; // friend playerIds
+  friends: string[];
   updatedAt: number;
 }
 
@@ -25,7 +57,7 @@ interface PersistedDb {
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DB_FILE = path.join(DATA_DIR, 'iron_spire_db.json');
+const DB_FILE = path.join(DATA_DIR, 'fortnite_island_db.json');
 
 function loadDb(): PersistedDb {
   try {
@@ -58,13 +90,14 @@ const db = loadDb();
 
 interface LiveClient {
   ws: WebSocket;
-  isAlive: boolean;
+  missedPongs: number;
   playerId: string;
+  basePlayerId: string;
   friendCode: string;
   callsign: string;
-  spireRank: number;
-  stratum: number;
+  accountLevel: number;
   loadout: FighterLoadout;
+  friendIds: Set<string>;
   roomId: string | null;
 }
 
@@ -80,34 +113,62 @@ interface RoomFighterState {
   yaw: number;
   hp: number;
   maxHp: number;
+  shield: number;
   stamina: number;
-  action: 'idle' | 'run' | 'jump' | 'light' | 'heavy' | 'dash' | 'parry' | 'stun' | 'ko';
+  action: 'idle' | 'run' | 'jump' | 'light' | 'heavy' | 'shoot' | 'reload' | 'heal' | 'grapple' | 'dash' | 'parry' | 'stun' | 'ko' | 'skydive' | 'glider' | 'pickaxe' | 'slide' | 'build';
   actionTimer: number;
+  actionDuration: number;
+  attackIndex: number;
   parryTimer: number;
   stunTimer: number;
-  dashCooldown: number;
-  portalCooldown: number;
+  knockbackTimer: number;
+  grounded: number | boolean;
   combo: number;
+  gunId: GunId | null;
+  magAmmo: number;
+  reserveAmmo: number;
+  fireCooldown: number;
+  reloading: boolean;
+  reloadTimer: number;
+  movementItem: MovementItemId;
+  grapplerCharges: number;
+  bunkerCharges: number;
+  bandages: number;
+  healRocks: number;
+  buildCharges: number;
+  buildCooldown: number;
+  buildShape: BuildShape;
+  lootPickupMode: LootPickupMode;
   loadout: FighterLoadout;
+}
+
+interface RoomLootState extends LootSpawn {
+  active: boolean;
+  respawnTimer: number;
 }
 
 interface MatchRoom {
   roomId: string;
-  stratumId: number;
-  mode: 'online_quick' | 'online_brawl' | 'friend_duel';
+  islandSeed: number;
+  mode: 'battle_royale' | 'zero_build' | 'reload' | 'friend_duel';
   phase: 'countdown' | 'active' | 'finished';
   countdown: number;
-  timeRemaining: number;
+  laserRadius: number;
   fighters: Map<string, RoomFighterState>;
-  orbs: Array<{ id: string; x: number; y: number; z: number; active: boolean; respawnTimer: number }>;
+  loot: RoomLootState[];
+  builtWalls: BuiltWallSegment[];
+  layout: ReturnType<typeof generateArenaLayout>;
+  wallCounter: number;
   winnerId: string | null;
   interval: NodeJS.Timeout | null;
 }
 
 const clientsBySocket = new Map<WebSocket, LiveClient>();
 const clientsByPlayerId = new Map<string, LiveClient>();
-const quickQueue: Array<{ playerId: string; mode: 'online_quick' | 'online_brawl'; stratumId: number }> = [];
+const quickQueue: Array<{ playerId: string; mode: 'battle_royale' | 'zero_build' | 'reload' }> = [];
 const rooms = new Map<string, MatchRoom>();
+let chatHistory: ChatMessage[] = [];
+const seenClientChatKeys = new Map<string, number>();
 
 function sendJson(ws: WebSocket, payload: unknown): void {
   if (ws.readyState === WebSocket.OPEN) {
@@ -115,13 +176,23 @@ function sendJson(ws: WebSocket, payload: unknown): void {
   }
 }
 
+function areSquadPeers(a: LiveClient | null, bBaseId: string, b?: LiveClient | null): boolean {
+  const aBaseId = a?.basePlayerId ?? '';
+  if (!aBaseId || !bBaseId) return false;
+  if (aBaseId === bBaseId) return true;
+  if (a?.friendIds.has(bBaseId) || b?.friendIds.has(aBaseId)) return true;
+  const pa = db.players[aBaseId];
+  const pb = db.players[bBaseId];
+  return Boolean(pa?.friends.includes(bBaseId) || pb?.friends.includes(aBaseId));
+}
+
 function getOnlineSnapshot() {
   return Array.from(clientsByPlayerId.values()).map((c) => ({
     playerId: c.playerId,
+    basePlayerId: c.basePlayerId,
     friendCode: c.friendCode,
     callsign: c.callsign,
-    spireRank: c.spireRank,
-    stratum: c.stratum,
+    accountLevel: c.accountLevel,
     loadout: c.loadout,
     online: true,
     inMatch: Boolean(c.roomId),
@@ -137,18 +208,21 @@ function broadcastOnlineList(): void {
 
 function createServerRoom(
   playerIds: string[],
-  stratumId: number,
-  mode: 'online_quick' | 'online_brawl' | 'friend_duel',
+  mode: 'battle_royale' | 'zero_build' | 'reload' | 'friend_duel',
 ): MatchRoom | null {
-  const layout = generateArenaLayout(stratumId);
+  const islandSeed = 1 + Math.floor(Math.random() * 6);
+  const layout = generateArenaLayout(islandSeed, { compact: mode === 'reload' });
   const roomId = `room_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const fighters = new Map<string, RoomFighterState>();
 
-  playerIds.forEach((pid, idx) => {
+  const uniqueIds = Array.from(new Set(playerIds));
+  uniqueIds.forEach((pid, idx) => {
+    const qIdx = quickQueue.findIndex((q) => q.playerId === pid);
+    if (qIdx !== -1) quickQueue.splice(qIdx, 1);
     const client = clientsByPlayerId.get(pid);
     if (!client) return;
     const sp = layout.spawnPoints[idx % layout.spawnPoints.length];
-    const stats = computeFighterStats(client.loadout);
+    const start = createStartingCombatState();
     client.roomId = roomId;
     fighters.set(pid, {
       playerId: pid,
@@ -160,17 +234,35 @@ function createServerRoom(
       vy: 0,
       vz: 0,
       yaw: sp.yaw,
-      hp: stats.maxHp,
-      maxHp: stats.maxHp,
+      hp: start.hp,
+      maxHp: start.maxHp,
+      shield: start.shield,
       stamina: 100,
       action: 'idle',
       actionTimer: 0,
+      actionDuration: 0.35,
+      attackIndex: 0,
       parryTimer: 0,
       stunTimer: 0,
-      dashCooldown: 0,
-      portalCooldown: 0,
+      knockbackTimer: 0,
+      grounded: true,
       combo: 0,
-      loadout: client.loadout,
+      gunId: null,
+      magAmmo: 0,
+      reserveAmmo: 0,
+      fireCooldown: 0,
+      reloading: false,
+      reloadTimer: 0,
+      movementItem: 'grappler',
+      grapplerCharges: 0,
+      bunkerCharges: 0,
+      bandages: 0,
+      healRocks: 0,
+      buildCharges: 0,
+      buildCooldown: 0,
+      buildShape: 'wall',
+      lootPickupMode: 'manual',
+      loadout: sanitizeLoadout(client.loadout),
     });
   });
 
@@ -178,33 +270,28 @@ function createServerRoom(
 
   const room: MatchRoom = {
     roomId,
-    stratumId,
+    islandSeed,
     mode,
     phase: 'countdown',
     countdown: 3,
-    timeRemaining: 75,
+    laserRadius: layout.laserStartRadius,
     fighters,
-    orbs: layout.orbSpawns.map((o, idx) => ({
-      id: `orb_${idx}`,
-      x: o.x,
-      y: o.y + 1.1,
-      z: o.z,
-      active: true,
-      respawnTimer: 0,
-    })),
+    loot: layout.lootSpawns.map((l) => ({ ...l, active: true, respawnTimer: 0 })),
+    builtWalls: [],
+    layout,
+    wallCounter: 0,
     winnerId: null,
     interval: null,
   };
 
   rooms.set(roomId, room);
 
-  // Notify participants
   const participantMeta = Array.from(fighters.values()).map((f, idx) => {
     const cl = clientsByPlayerId.get(f.playerId);
     return {
       id: f.playerId,
       callsign: f.callsign,
-      spireRank: cl?.spireRank ?? 250,
+      accountLevel: cl?.accountLevel ?? 1,
       loadout: f.loadout,
       spawnIndex: idx,
     };
@@ -216,12 +303,13 @@ function createServerRoom(
       sendJson(cl.ws, {
         type: 'match:start',
         roomId,
-        stratumId,
+        islandSeed,
         mode,
         participants: participantMeta,
       });
     }
   }
+  broadcastOnlineList();
 
   let tickAccum = 0;
   room.interval = setInterval(() => {
@@ -235,113 +323,153 @@ function createServerRoom(
         room.countdown = 0;
       }
     } else if (room.phase === 'active') {
-      room.timeRemaining = Math.max(0, room.timeRemaining - dt);
+      room.laserRadius = computeNextLaserRadius(room.laserRadius, LASER_SHRINK_PER_SEC, LASER_MIN_RADIUS, dt);
 
-      // Update orbs
-      for (const orb of room.orbs) {
-        if (!orb.active) {
-          orb.respawnTimer -= dt;
-          if (orb.respawnTimer <= 0) orb.active = true;
+      for (const ls of room.loot) {
+        if (!ls.active) {
+          ls.respawnTimer -= dt;
+          if (ls.respawnTimer <= 0) ls.active = true;
         }
       }
 
-      // Server-authoritative physics integration
+      const gravity = 25.5;
       for (const f of room.fighters.values()) {
         if (f.hp <= 0) {
           f.action = 'ko';
+          f.vx *= Math.exp(-6 * dt);
+          f.vz *= Math.exp(-6 * dt);
           continue;
         }
         const stats = computeFighterStats(f.loadout);
         f.stamina = Math.min(100, f.stamina + stats.staminaRegen * dt);
         if (f.actionTimer > 0) f.actionTimer = Math.max(0, f.actionTimer - dt);
+        if (f.fireCooldown > 0) f.fireCooldown = Math.max(0, f.fireCooldown - dt);
+        if (f.buildCooldown > 0) f.buildCooldown = Math.max(0, f.buildCooldown - dt);
         if (f.parryTimer > 0) f.parryTimer = Math.max(0, f.parryTimer - dt);
         if (f.stunTimer > 0) f.stunTimer = Math.max(0, f.stunTimer - dt);
-        if (f.dashCooldown > 0) f.dashCooldown = Math.max(0, f.dashCooldown - dt);
-        if (f.portalCooldown > 0) f.portalCooldown = Math.max(0, f.portalCooldown - dt);
+        if (f.knockbackTimer > 0) f.knockbackTimer = Math.max(0, f.knockbackTimer - dt);
 
-        if (f.actionTimer === 0 && f.stunTimer === 0) {
-          const horiz = Math.hypot(f.vx, f.vz);
-          f.action = f.y > 0.2 && Math.abs(f.vy) > 0.4 ? 'jump' : horiz > 1.2 ? 'run' : 'idle';
+        if (f.reloading && f.gunId) {
+          f.reloadTimer -= dt;
+          if (f.reloadTimer <= 0) {
+            f.reloading = false;
+            const res = performMagReload(f.magAmmo, f.reserveAmmo, getGunDef(f.gunId).magSize);
+            f.magAmmo = res.magAmmo;
+            f.reserveAmmo = res.reserveAmmo;
+          }
         }
 
-        // Gravity & platform landing
-        f.vy -= 25 * dt;
+        if (Math.hypot(f.x - layout.laserCenterX, f.z - layout.laserCenterZ) > room.laserRadius) {
+          f.hp = Math.max(0, f.hp - 8.5 * dt);
+        }
+
+        if (f.stunTimer > 0) {
+          f.action = 'stun';
+        } else if (f.reloading) {
+          f.action = 'reload';
+        } else if (f.actionTimer === 0) {
+          const horiz = Math.hypot(f.vx, f.vz);
+          f.action = !f.grounded ? 'jump' : horiz > 1.2 ? 'run' : 'idle';
+        }
+
+        f.vy -= gravity * dt;
         const prevY = f.y;
         f.x += f.vx * dt;
         f.y += f.vy * dt;
         f.z += f.vz * dt;
 
-        // Damping
-        f.vx *= Math.exp(-8 * dt);
-        f.vz *= Math.exp(-8 * dt);
+        const damp = f.grounded ? 8.2 : 2.0;
+        f.vx *= Math.exp(-damp * dt);
+        f.vz *= Math.exp(-damp * dt);
 
-        for (const p of layout.platforms) {
-          const halfW = p.width / 2;
-          const halfD = p.depth / 2;
-          if (
-            f.x >= p.x - halfW &&
-            f.x <= p.x + halfW &&
-            f.z >= p.z - halfD &&
-            f.z <= p.z + halfD &&
-            f.vy <= 0 &&
-            prevY >= p.y - 0.3 &&
-            f.y <= p.y
-          ) {
-            f.y = p.y;
-            f.vy = 0;
-          }
-        }
-
-        if (f.y < -12) {
-          f.hp = Math.max(0, f.hp - 25);
-          f.x = 0;
-          f.y = 4;
-          f.z = 0;
-          f.vx = 0;
-          f.vy = 0;
-          f.vz = 0;
-        }
-
-        // Arena radial bounds
         const dist = Math.hypot(f.x, f.z);
-        if (dist > layout.radius) {
-          const s = layout.radius / dist;
+        if (dist > layout.radius - 2) {
+          const s = (layout.radius - 2) / dist;
           f.x *= s;
           f.z *= s;
         }
 
-        // Portal check
-        if (f.portalCooldown <= 0) {
-          for (const portal of layout.portals) {
-            if (Math.hypot(f.x - portal.x, f.z - portal.z) < 2.2 && Math.abs(f.y - portal.y) < 2.2) {
-              f.x = portal.targetX;
-              f.y = portal.targetY;
-              f.z = portal.targetZ;
-              f.portalCooldown = 2.0;
-              break;
+        const rad = 0.46;
+        for (const b of layout.buildings) {
+          if (Math.abs(f.x - b.x) > b.width * 0.7 + 2 || Math.abs(f.z - b.z) > b.depth * 0.7 + 2) continue;
+          for (const w of b.walls) {
+            if (f.y >= w.topY - 0.12 || f.y + 1.85 <= w.baseY) continue;
+            const cx = Math.max(w.minX, Math.min(w.maxX, f.x));
+            const cz = Math.max(w.minZ, Math.min(w.maxZ, f.z));
+            const dx = f.x - cx;
+            const dz = f.z - cz;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < rad * rad && d2 > 0.0001) {
+              const d = Math.sqrt(d2);
+              f.x += (dx / d) * (rad - d);
+              f.z += (dz / d) * (rad - d);
+            }
+          }
+          for (const bw of room.builtWalls) {
+            if (bw.hp <= 0) continue;
+            const pushed = resolveBuildPieceHorizontal(f.x, f.z, f.y, rad, bw);
+            if (pushed) {
+              f.x = pushed.x;
+              f.z = pushed.z;
             }
           }
         }
 
-        // Repair orb check
-        for (const orb of room.orbs) {
-          if (orb.active && Math.hypot(f.x - orb.x, f.z - orb.z) < 2.0 && Math.abs(f.y + 1 - orb.y) < 2.2) {
-            orb.active = false;
-            orb.respawnTimer = 14;
-            f.hp = Math.min(f.maxHp, f.hp + 22);
+        let surfaceY = getTerrainHeightAt(f.x, f.z, room.islandSeed, layout.compact);
+        for (const b of layout.buildings) {
+          if (Math.abs(f.x - b.x) <= b.width * 0.5 + 0.4 && Math.abs(f.z - b.z) <= b.depth * 0.5 + 0.4) {
+            const roofY = b.baseY + b.height + 0.34;
+            if (prevY >= roofY - 0.55) surfaceY = Math.max(surfaceY, roofY);
+            else surfaceY = Math.max(surfaceY, b.baseY + 0.16);
+          }
+        }
+        for (const bw of room.builtWalls) {
+          if (bw.hp <= 0) continue;
+          const pieceY = getBuildPieceSurfaceY(f.x, f.z, prevY, bw);
+          if (pieceY !== null) {
+            surfaceY = Math.max(surfaceY, pieceY);
+          }
+        }
+        if (f.y <= surfaceY + 0.02 && f.vy <= 0.1) {
+          f.y = surfaceY;
+          f.vy = 0;
+          f.grounded = true;
+        } else if (f.y > surfaceY + 0.14) {
+          f.grounded = false;
+        }
+
+        if (f.lootPickupMode === 'auto') {
+          for (const ls of room.loot) {
+            if (!ls.active) continue;
+            if (Math.hypot(f.x - ls.x, f.z - ls.z) < 2.3 && Math.abs(f.y - ls.y) < 2.6) {
+              if (ls.kind === 'gun' && ls.gunId) {
+                const fg = getGunDef(ls.gunId);
+                if (!f.gunId || fg.tier > getGunDef(f.gunId).tier) {
+                  f.gunId = fg.id;
+                  f.magAmmo = fg.magSize;
+                  f.reserveAmmo = fg.startingReserve;
+                } else {
+                  f.reserveAmmo += 18;
+                }
+              } else if (ls.kind === 'ammo') f.reserveAmmo += ls.amount;
+              else if (ls.kind === 'grappler') { f.movementItem = 'grappler'; f.grapplerCharges = Math.min(12, f.grapplerCharges + ls.amount); }
+              else if (ls.kind === 'bunker') { f.movementItem = 'bunker'; f.bunkerCharges += ls.amount; }
+              else if (ls.kind === 'bandage' || ls.kind === 'medkit') f.bandages += ls.amount;
+              else if (ls.kind === 'heal_rock' || ls.kind === 'mini_shield' || ls.kind === 'big_shield' || ls.kind === 'chug_splash') f.healRocks += ls.amount;
+              else if (ls.kind === 'build_pack') f.buildCharges += Math.max(4, Math.floor(ls.amount / 10));
+              ls.active = false;
+              ls.respawnTimer = 26;
+              break;
+            }
           }
         }
       }
 
+      room.builtWalls = room.builtWalls.filter((w) => w.hp > 0);
       const alive = Array.from(room.fighters.values()).filter((f) => f.hp > 0);
-      if (alive.length <= 1 || room.timeRemaining <= 0) {
+      if (alive.length <= 1) {
         room.phase = 'finished';
-        if (alive.length === 1) {
-          room.winnerId = alive[0].playerId;
-        } else {
-          const sorted = Array.from(room.fighters.values()).sort((a, b) => b.hp / b.maxHp - a.hp / a.maxHp);
-          room.winnerId = sorted[0]?.playerId ?? null;
-        }
+        room.winnerId = alive[0]?.playerId ?? null;
       }
     }
 
@@ -350,9 +478,10 @@ function createServerRoom(
       roomId: room.roomId,
       phase: room.phase,
       countdown: Math.ceil(room.countdown),
-      timeRemaining: room.timeRemaining,
+      laserRadius: room.laserRadius,
       winnerId: room.winnerId,
-      orbs: room.orbs.map((o) => ({ id: o.id, active: o.active })),
+      loot: room.loot.map((l) => ({ id: l.id, active: l.active })),
+      builtWalls: room.builtWalls,
       fighters: Array.from(room.fighters.values()).map((f) => ({
         playerId: f.playerId,
         x: f.x,
@@ -364,10 +493,23 @@ function createServerRoom(
         yaw: f.yaw,
         hp: f.hp,
         maxHp: f.maxHp,
+        shield: f.shield,
         stamina: f.stamina,
         action: f.action,
+        actionTimer: f.actionTimer,
+        actionDuration: f.actionDuration,
+        attackIndex: f.attackIndex,
         stunTimer: f.stunTimer,
         combo: f.combo,
+        gunId: f.gunId,
+        magAmmo: f.magAmmo,
+        reserveAmmo: f.reserveAmmo,
+        reloading: f.reloading,
+        movementItem: f.movementItem,
+        movementCharges: f.movementItem === 'grappler' ? f.grapplerCharges : f.bunkerCharges,
+        bandages: f.bandages,
+        healRocks: f.healRocks,
+        buildCharges: f.buildCharges,
       })),
     };
 
@@ -376,7 +518,7 @@ function createServerRoom(
       if (cl) sendJson(cl.ws, statePayload);
     }
 
-    if (room.phase === 'finished' || tickAccum > 180) {
+    if (room.phase === 'finished' || tickAccum > 600) {
       if (room.interval) clearInterval(room.interval);
       for (const pid of room.fighters.keys()) {
         const cl = clientsByPlayerId.get(pid);
@@ -411,11 +553,10 @@ async function startServer() {
     }
     const stored: StoredPlayer = {
       playerId,
-      friendCode: String(body.friendCode || `IRON-${playerId.slice(-4).toUpperCase()}`),
-      callsign: String(body.callsign || 'STRIKER_01').slice(0, 18),
-      spireRank: Number(body.spireRank) || 500,
-      stratum: Number(body.stratum) || 1,
-      loadout: body.loadout ? { ...DEFAULT_LOADOUT, ...body.loadout } : DEFAULT_LOADOUT,
+      friendCode: String(body.friendCode || `FN-${playerId.slice(-4).toUpperCase()}`),
+      callsign: String(body.callsign || 'JONESY_01').slice(0, 18),
+      accountLevel: Math.max(1, Number(body.accountLevel) || 1),
+      loadout: sanitizeLoadout(body.loadout),
       friends: Array.isArray(body.friends) ? body.friends : db.players[playerId]?.friends ?? [],
       updatedAt: Date.now(),
     };
@@ -441,11 +582,10 @@ async function startServer() {
     if (!found && targetSnapshot && typeof targetSnapshot.callsign === 'string') {
       found = {
         playerId: String(targetSnapshot.playerId || `shadow_${Date.now()}`),
-        friendCode: String(targetSnapshot.friendCode || `IRON-${Math.floor(1000 + Math.random() * 9000)}`),
+        friendCode: String(targetSnapshot.friendCode || `FN-${Math.floor(1000 + Math.random() * 9000)}`),
         callsign: String(targetSnapshot.callsign).slice(0, 18),
-        spireRank: Number(targetSnapshot.spireRank) || 250,
-        stratum: Number(targetSnapshot.stratum) || 1,
-        loadout: targetSnapshot.loadout ?? DEFAULT_LOADOUT,
+        accountLevel: Math.max(1, Number(targetSnapshot.accountLevel) || 1),
+        loadout: sanitizeLoadout(targetSnapshot.loadout),
         friends: [],
         updatedAt: Date.now(),
       };
@@ -453,7 +593,7 @@ async function startServer() {
     }
 
     if (!found) {
-      res.status(404).json({ error: 'No fighter found with that Friend Code.' });
+      res.status(404).json({ error: 'No player found with that Friend Code.' });
       return;
     }
     if (found.playerId === playerId) {
@@ -473,12 +613,28 @@ async function startServer() {
         playerId: found.playerId,
         friendCode: found.friendCode,
         callsign: found.callsign,
-        spireRank: found.spireRank,
-        stratum: found.stratum,
+        accountLevel: found.accountLevel,
         loadout: found.loadout,
         online: clientsByPlayerId.has(found.playerId),
       },
     });
+  });
+
+  app.post('/api/friends/remove', (req, res) => {
+    const { playerId, targetPlayerId } = req.body ?? {};
+    const pid = String(playerId || '').trim();
+    const targetId = String(targetPlayerId || '').trim();
+    if (!pid || !targetId) {
+      res.status(400).json({ error: 'Missing parameters' });
+      return;
+    }
+    const requester = db.players[pid];
+    if (requester) {
+      requester.friends = requester.friends.filter((fid) => fid !== targetId);
+      requester.updatedAt = Date.now();
+      saveDb(db);
+    }
+    res.json({ ok: true });
   });
 
   app.post('/api/gifts/send-batch', (req, res) => {
@@ -494,15 +650,15 @@ async function startServer() {
       category: String(it.category),
       price: Math.max(0, Number(it.price) || 0),
     }));
-    const totalCreds = cleanItems.reduce((acc, i) => acc + i.price, 0);
+    const totalVbucks = cleanItems.reduce((acc, i) => acc + i.price, 0);
 
     const bundle: GiftBundle = {
       giftId: `gift_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       fromPlayerId: String(fromPlayerId),
-      fromCallsign: String(fromCallsign || 'ALLY'),
+      fromCallsign: String(fromCallsign || 'SQUAD'),
       toPlayerId: String(toPlayerId),
       items: cleanItems,
-      totalCreds,
+      totalVbucks,
       createdAt: Date.now(),
     };
 
@@ -551,26 +707,27 @@ async function startServer() {
   wss.on('connection', (ws) => {
     const initialClient: LiveClient = {
       ws,
-      isAlive: true,
+      missedPongs: 0,
       playerId: '',
+      basePlayerId: '',
       friendCode: '',
       callsign: 'GUEST',
-      spireRank: 500,
-      stratum: 1,
+      accountLevel: 1,
       loadout: DEFAULT_LOADOUT,
+      friendIds: new Set<string>(),
       roomId: null,
     };
     clientsBySocket.set(ws, initialClient);
 
     ws.on('pong', () => {
       const cl = clientsBySocket.get(ws);
-      if (cl) cl.isAlive = true;
+      if (cl) cl.missedPongs = 0;
     });
 
     ws.on('message', (raw) => {
       const cl = clientsBySocket.get(ws);
       if (!cl) return;
-      cl.isAlive = true;
+      cl.missedPongs = 0;
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(raw.toString());
@@ -586,37 +743,95 @@ async function startServer() {
       if (msg.type === 'auth') {
         const pid = String(msg.playerId || '').trim();
         if (!pid) return;
+        const basePid = String(msg.basePlayerId || pid).trim();
         cl.playerId = pid;
-        cl.friendCode = String(msg.friendCode || `IRON-${pid.slice(-4).toUpperCase()}`);
-        cl.callsign = String(msg.callsign || 'STRIKER_01').slice(0, 18);
-        cl.spireRank = Number(msg.spireRank) || 500;
-        cl.stratum = Number(msg.stratum) || 1;
-        cl.loadout = msg.loadout ? { ...DEFAULT_LOADOUT, ...(msg.loadout as FighterLoadout) } : DEFAULT_LOADOUT;
+        cl.basePlayerId = basePid;
+        cl.friendCode = String(msg.friendCode || `FN-${basePid.slice(-4).toUpperCase()}`);
+        cl.callsign = String(msg.callsign || 'JONESY_01').slice(0, 18);
+        cl.accountLevel = Math.max(1, Number(msg.accountLevel) || 1);
+        cl.loadout = sanitizeLoadout(msg.loadout as Partial<FighterLoadout>);
+        const nextFriends = new Set<string>(db.players[basePid]?.friends ?? []);
+        if (Array.isArray(msg.friendIds)) {
+          for (const fid of msg.friendIds) {
+            const cleanFid = String(fid || '').trim();
+            if (cleanFid) nextFriends.add(cleanFid);
+          }
+        }
+        cl.friendIds = nextFriends;
         clientsByPlayerId.set(pid, cl);
         broadcastOnlineList();
 
-        // Push any pending gifts right on WS auth
-        const pending = db.gifts.filter((g) => g.toPlayerId === pid);
+        const visibleHistory = chatHistory.filter(
+          (m) =>
+            m.channel === 'global' ||
+            (m.channel === 'squad' &&
+              areSquadPeers(cl, m.senderBaseId || m.senderId)),
+        );
+        sendJson(ws, { type: 'chat:history', messages: visibleHistory });
+
+        const pending = db.gifts.filter((g) => g.toPlayerId === basePid || g.toPlayerId === pid);
         if (pending.length > 0) {
           sendJson(ws, { type: 'gift:pending', bundles: pending });
         }
         return;
       }
 
+      if (msg.type === 'chat:send') {
+        if (!cl.playerId) return;
+        const channel: ChatChannel = msg.channel === 'squad' ? 'squad' : 'global';
+        const cleanText = sanitizeChatText(String(msg.text ?? ''), 220);
+        if (!cleanText) return;
+
+        const clientMsgId = String(msg.clientMsgId || '').trim();
+        if (clientMsgId) {
+          const dedupeKey = `${cl.basePlayerId}:${clientMsgId}`;
+          if (seenClientChatKeys.has(dedupeKey)) return;
+          seenClientChatKeys.set(dedupeKey, Date.now());
+          if (seenClientChatKeys.size > 400) {
+            const oldestKey = seenClientChatKeys.keys().next().value;
+            if (oldestKey) seenClientChatKeys.delete(oldestKey);
+          }
+        }
+
+        const chatMsg: ChatMessage = {
+          id: `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          channel,
+          senderId: cl.playerId,
+          senderBaseId: cl.basePlayerId,
+          senderCallsign: cl.callsign,
+          senderSkinId: cl.loadout.skinId,
+          text: cleanText,
+          createdAt: Date.now(),
+        };
+        chatHistory = appendUniqueChatMessage(chatHistory, chatMsg, 80);
+
+        for (const target of clientsByPlayerId.values()) {
+          if (
+            channel === 'global' ||
+            areSquadPeers(cl, target.basePlayerId, target)
+          ) {
+            sendJson(target.ws, { type: 'chat:message', message: chatMsg });
+          }
+        }
+        return;
+      }
+
       if (msg.type === 'queue:join') {
         if (!cl.playerId) return;
-        const mode = msg.mode === 'online_brawl' ? 'online_brawl' : 'online_quick';
-        const stratumId = Math.max(1, Math.min(50, Number(msg.stratumId) || 1));
+        const mode = msg.mode === 'zero_build' ? 'zero_build' : msg.mode === 'reload' ? 'reload' : 'battle_royale';
         const existingIdx = quickQueue.findIndex((q) => q.playerId === cl.playerId);
         if (existingIdx !== -1) quickQueue.splice(existingIdx, 1);
 
-        const matchIdx = quickQueue.findIndex((q) => q.playerId !== cl.playerId && q.mode === mode);
+        const matchIdx = quickQueue.findIndex((q) => {
+          if (q.playerId === cl.playerId || q.mode !== mode) return false;
+          const other = clientsByPlayerId.get(q.playerId);
+          return Boolean(other && other.basePlayerId !== cl.basePlayerId);
+        });
         if (matchIdx !== -1) {
           const opponent = quickQueue.splice(matchIdx, 1)[0];
-          const chosenStratum = STRATA[Math.floor(Math.random() * STRATA.length)].id;
-          createServerRoom([cl.playerId, opponent.playerId], chosenStratum, mode);
+          createServerRoom([cl.playerId, opponent.playerId], mode);
         } else {
-          quickQueue.push({ playerId: cl.playerId, mode, stratumId });
+          quickQueue.push({ playerId: cl.playerId, mode });
         }
         return;
       }
@@ -628,30 +843,49 @@ async function startServer() {
       }
 
       if (msg.type === 'invite:send') {
-        const targetId = String(msg.targetPlayerId || '');
-        const stratumId = Math.max(1, Math.min(50, Number(msg.stratumId) || 1));
-        const target = clientsByPlayerId.get(targetId);
-        if (!target) {
-          sendJson(ws, { type: 'invite:error', message: 'Fighter went offline.' });
+        const targetId = String(msg.targetPlayerId || '').trim();
+        if (!targetId || targetId === cl.playerId) return;
+        const target =
+          clientsByPlayerId.get(targetId) ??
+          Array.from(clientsByPlayerId.values()).find(
+            (c) => c.basePlayerId === targetId && c.playerId !== cl.playerId,
+          );
+        if (!target || target.playerId === cl.playerId) {
+          sendJson(ws, { type: 'invite:error', message: 'Player is offline or unavailable.' });
+          return;
+        }
+        if (target.roomId && !rooms.has(target.roomId)) target.roomId = null;
+        if (target.roomId) {
+          sendJson(ws, { type: 'invite:error', message: `${target.callsign} is already in a match.` });
           return;
         }
         sendJson(target.ws, {
           type: 'invite:incoming',
           fromPlayerId: cl.playerId,
           fromCallsign: cl.callsign,
-          fromRank: cl.spireRank,
+          fromLevel: cl.accountLevel,
           fromLoadout: cl.loadout,
-          stratumId,
+        });
+        sendJson(ws, {
+          type: 'invite:sent',
+          toCallsign: target.callsign,
         });
         return;
       }
 
       if (msg.type === 'invite:respond') {
-        const fromId = String(msg.fromPlayerId || '');
+        const fromId = String(msg.fromPlayerId || '').trim();
+        if (!fromId || fromId === cl.playerId) return;
         const accepted = Boolean(msg.accepted);
-        const stratumId = Math.max(1, Math.min(50, Number(msg.stratumId) || 1));
-        const challenger = clientsByPlayerId.get(fromId);
-        if (!challenger) return;
+        const challenger =
+          clientsByPlayerId.get(fromId) ??
+          Array.from(clientsByPlayerId.values()).find(
+            (c) => c.basePlayerId === fromId && c.playerId !== cl.playerId,
+          );
+        if (!challenger) {
+          sendJson(ws, { type: 'invite:error', message: 'Challenger disconnected.' });
+          return;
+        }
         if (!accepted) {
           sendJson(challenger.ws, {
             type: 'invite:declined',
@@ -659,7 +893,26 @@ async function startServer() {
           });
           return;
         }
-        createServerRoom([challenger.playerId, cl.playerId], stratumId, 'friend_duel');
+        if (challenger.roomId && !rooms.has(challenger.roomId)) challenger.roomId = null;
+        if (cl.roomId && !rooms.has(cl.roomId)) cl.roomId = null;
+        if (challenger.roomId) {
+          sendJson(ws, { type: 'invite:error', message: `${challenger.callsign} already joined another match.` });
+          return;
+        }
+        const room = createServerRoom([challenger.playerId, cl.playerId], 'friend_duel');
+        if (!room) {
+          sendJson(ws, { type: 'invite:error', message: 'Could not initialize match.' });
+          sendJson(challenger.ws, { type: 'invite:error', message: 'Could not initialize match.' });
+        }
+        return;
+      }
+
+      if (msg.type === 'match:leave' && cl.roomId) {
+        const room = rooms.get(cl.roomId);
+        const rf = room?.fighters.get(cl.playerId);
+        if (rf) rf.hp = 0;
+        cl.roomId = null;
+        broadcastOnlineList();
         return;
       }
 
@@ -675,65 +928,285 @@ async function startServer() {
         const yaw = Number(msg.yaw);
         if (!Number.isNaN(yaw)) fighter.yaw = yaw;
 
-        if (Math.abs(moveX) > 0.05 || Math.abs(moveZ) > 0.05) {
+        if (fighter.knockbackTimer <= 0 && (Math.abs(moveX) > 0.05 || Math.abs(moveZ) > 0.05)) {
           const len = Math.hypot(moveX, moveZ) || 1;
           fighter.vx = (moveX / len) * stats.speed;
           fighter.vz = (moveZ / len) * stats.speed;
         }
 
-        if (msg.jump && Math.abs(fighter.vy) < 0.05) {
+        if (msg.jump && fighter.grounded) {
           fighter.vy = stats.jumpForce;
+          fighter.grounded = false;
         }
 
-        if (msg.dash && fighter.dashCooldown <= 0 && fighter.stamina >= 18) {
-          fighter.stamina -= 18;
-          fighter.dashCooldown = stats.dashCooldown;
-          fighter.action = 'dash';
-          fighter.actionTimer = 0.22;
-          fighter.vx = Math.sin(fighter.yaw) * stats.dashImpulse;
-          fighter.vz = Math.cos(fighter.yaw) * stats.dashImpulse;
+        if (msg.buildShape === 'wall' || msg.buildShape === 'stairs' || msg.buildShape === 'floor' || msg.buildShape === 'cone') {
+          fighter.buildShape = msg.buildShape;
+        }
+        if (msg.lootPickupMode === 'manual' || msg.lootPickupMode === 'auto') {
+          fighter.lootPickupMode = msg.lootPickupMode;
         }
 
-        if (msg.parry && fighter.stamina >= 12) {
-          fighter.stamina -= 12;
-          fighter.parryTimer = stats.parryWindow;
-          fighter.action = 'parry';
-          fighter.actionTimer = stats.parryWindow;
+        if (msg.pickupLoot) {
+          let bestLoot: RoomLootState | null = null;
+          let bestDist = 3.2;
+          for (const ls of room.loot) {
+            if (!ls.active) continue;
+            const d = Math.hypot(fighter.x - ls.x, fighter.z - ls.z);
+            if (d < bestDist && Math.abs(fighter.y - ls.y) < 3.0) {
+              bestDist = d;
+              bestLoot = ls;
+            }
+          }
+          if (bestLoot) {
+            if (bestLoot.kind === 'gun' && bestLoot.gunId) {
+              const fg = getGunDef(bestLoot.gunId);
+              if (!fighter.gunId || fg.tier > getGunDef(fighter.gunId).tier) {
+                fighter.gunId = fg.id;
+                fighter.magAmmo = fg.magSize;
+                fighter.reserveAmmo = fg.startingReserve;
+              } else {
+                fighter.reserveAmmo += 18;
+              }
+            } else if (bestLoot.kind === 'ammo') fighter.reserveAmmo += bestLoot.amount;
+            else if (bestLoot.kind === 'grappler') { fighter.movementItem = 'grappler'; fighter.grapplerCharges = Math.min(12, fighter.grapplerCharges + bestLoot.amount); }
+            else if (bestLoot.kind === 'bunker') { fighter.movementItem = 'bunker'; fighter.bunkerCharges += bestLoot.amount; }
+            else if (bestLoot.kind === 'bandage' || bestLoot.kind === 'medkit') fighter.bandages += bestLoot.amount;
+            else if (bestLoot.kind === 'heal_rock' || bestLoot.kind === 'mini_shield' || bestLoot.kind === 'big_shield' || bestLoot.kind === 'chug_splash') fighter.healRocks += bestLoot.amount;
+            else if (bestLoot.kind === 'build_pack') fighter.buildCharges += Math.max(4, Math.floor(bestLoot.amount / 10));
+            bestLoot.active = false;
+            bestLoot.respawnTimer = 26;
+          }
+        }
+
+        if (msg.reload && fighter.gunId && !fighter.reloading && fighter.reserveAmmo > 0) {
+          const gun = getGunDef(fighter.gunId);
+          if (fighter.magAmmo < gun.magSize) {
+            fighter.reloading = true;
+            fighter.reloadTimer = gun.reloadSeconds;
+          }
+        }
+
+        if (msg.shoot && fighter.gunId && !fighter.reloading && fighter.fireCooldown <= 0) {
+          const gun = getGunDef(fighter.gunId);
+          if (fighter.magAmmo > 0) {
+            fighter.magAmmo -= 1;
+            fighter.fireCooldown = 1 / gun.fireRate;
+            fighter.action = 'shoot';
+            fighter.actionTimer = 0.16;
+            fighter.actionDuration = 0.16;
+            const totalDmg = gun.damage * gun.pellets;
+
+            const lock = findAimAssistTarget({
+              shooter: { id: fighter.playerId, x: fighter.x, y: fighter.y, z: fighter.z },
+              aimYaw: fighter.yaw,
+              maxRange: gun.range,
+              candidates: Array.from(room.fighters.values()).map((rf) => ({
+                id: rf.playerId,
+                callsign: rf.callsign,
+                x: rf.x,
+                y: rf.y,
+                z: rf.z,
+                hp: rf.hp,
+              })),
+              islandSeed: room.islandSeed,
+              compact: room.layout.compact,
+              buildings: room.layout.buildings,
+              builtWalls: room.builtWalls,
+              coneRadians: 0.28,
+            });
+
+            const effectiveYaw = lock ? lock.aimYaw : fighter.yaw;
+            const aimX = Math.sin(effectiveYaw);
+            const aimZ = Math.cos(effectiveYaw);
+            const shotY = fighter.y + 1.35;
+            const endX = fighter.x + aimX * gun.range;
+            const endY = lock ? shotY + Math.sin(lock.aimPitch) * gun.range : shotY;
+            const endZ = fighter.z + aimZ * gun.range;
+            const obsHit = traceBulletSegment(
+              fighter.x,
+              shotY,
+              fighter.z,
+              endX,
+              endY,
+              endZ,
+              room.islandSeed,
+              room.layout.compact,
+              room.layout.buildings,
+              room.builtWalls,
+            );
+            const maxShotDist = obsHit ? obsHit.t * gun.range : gun.range + 1;
+
+            let closestTarget: typeof fighter | null = null;
+            let closestDist = maxShotDist;
+            for (const target of room.fighters.values()) {
+              if (target.playerId === fighter.playerId || target.hp <= 0) continue;
+              const dx = target.x - fighter.x;
+              const dz = target.z - fighter.z;
+              const along = dx * aimX + dz * aimZ;
+              if (along > 0 && along <= gun.range && along < closestDist) {
+                const perp = Math.abs(dx * aimZ - dz * aimX);
+                if (perp <= 1.25 && Math.abs(target.y - fighter.y) < 3.5) {
+                  closestTarget = target;
+                  closestDist = along;
+                }
+              }
+            }
+
+            if (closestTarget) {
+              if (closestTarget.parryTimer <= 0) {
+                const dmgRes = applyShieldAndHpDamage(closestTarget.hp, closestTarget.shield, totalDmg, false);
+                closestTarget.hp = dmgRes.hp;
+                closestTarget.shield = dmgRes.shield;
+              }
+            } else if (obsHit && obsHit.kind === 'built_wall' && obsHit.wallIndex !== undefined) {
+              const bw = room.builtWalls[obsHit.wallIndex];
+              if (bw) bw.hp = Math.max(0, bw.hp - totalDmg);
+            }
+          } else if (fighter.reserveAmmo > 0) {
+            fighter.reloading = true;
+            fighter.reloadTimer = gun.reloadSeconds;
+          }
+        }
+
+        if (msg.useSlot2) {
+          if (fighter.movementItem === 'grappler' && fighter.grapplerCharges > 0) {
+            fighter.grapplerCharges -= 1;
+            fighter.action = 'grapple';
+            fighter.actionTimer = 0.45;
+            fighter.actionDuration = 0.45;
+            fighter.vx = Math.sin(fighter.yaw) * 22;
+            fighter.vy = 6.5;
+            fighter.vz = Math.cos(fighter.yaw) * 22;
+            fighter.grounded = false;
+          } else if (fighter.movementItem === 'bunker' && fighter.bunkerCharges > 0) {
+            fighter.bunkerCharges -= 1;
+            const by = getTerrainHeightAt(fighter.x, fighter.z, room.islandSeed, room.layout.compact) - 0.15;
+            const r = 3.1;
+            room.builtWalls.push(
+              { id: `sw_${++room.wallCounter}`, ownerId: fighter.playerId, x: fighter.x, y: by, z: fighter.z - r, width: r * 2, height: 3.3, depth: 0.48, hp: 165, maxHp: 165, kind: 'bunker', shape: 'wall', yaw: 0 },
+              { id: `sw_${++room.wallCounter}`, ownerId: fighter.playerId, x: fighter.x, y: by, z: fighter.z + r, width: r * 2, height: 3.3, depth: 0.48, hp: 165, maxHp: 165, kind: 'bunker', shape: 'wall', yaw: 0 },
+              { id: `sw_${++room.wallCounter}`, ownerId: fighter.playerId, x: fighter.x - r, y: by, z: fighter.z, width: r * 2, height: 3.3, depth: 0.48, hp: 165, maxHp: 165, kind: 'bunker', shape: 'wall', yaw: Math.PI * 0.5 },
+              { id: `sw_${++room.wallCounter}`, ownerId: fighter.playerId, x: fighter.x + r, y: by, z: fighter.z, width: r * 2, height: 3.3, depth: 0.48, hp: 165, maxHp: 165, kind: 'bunker', shape: 'wall', yaw: Math.PI * 0.5 },
+            );
+          }
+        }
+
+        if (msg.build && room.mode !== 'zero_build' && fighter.buildCooldown <= 0 && fighter.buildCharges > 0) {
+          fighter.buildCharges -= 1;
+          fighter.buildCooldown = 0.35;
+          const shape = fighter.buildShape ?? 'wall';
+          const yaw = fighter.yaw;
+          const distAhead = shape === 'wall' ? 2.4 : 2.9;
+          const px = fighter.x + Math.sin(yaw) * distAhead;
+          const pz = fighter.z + Math.cos(yaw) * distAhead;
+          const groundY = getTerrainHeightAt(px, pz, room.islandSeed, room.layout.compact);
+          const baseY = Math.max(groundY - 0.1, fighter.y - 0.08);
+          if (shape === 'wall') {
+            room.builtWalls.push({
+              id: `sw_${++room.wallCounter}`,
+              ownerId: fighter.playerId,
+              x: px,
+              y: baseY,
+              z: pz,
+              width: 4.0,
+              height: 3.2,
+              depth: 0.46,
+              hp: 150,
+              maxHp: 150,
+              kind: 'build',
+              shape: 'wall',
+              yaw,
+            });
+          } else if (shape === 'stairs') {
+            room.builtWalls.push({
+              id: `sw_${++room.wallCounter}`,
+              ownerId: fighter.playerId,
+              x: px,
+              y: baseY,
+              z: pz,
+              width: 4.0,
+              height: 3.2,
+              depth: 4.0,
+              hp: 150,
+              maxHp: 150,
+              kind: 'build',
+              shape: 'stairs',
+              yaw,
+            });
+          } else if (shape === 'cone') {
+            room.builtWalls.push({
+              id: `sw_${++room.wallCounter}`,
+              ownerId: fighter.playerId,
+              x: px,
+              y: baseY,
+              z: pz,
+              width: 4.0,
+              height: 2.3,
+              depth: 4.0,
+              hp: 150,
+              maxHp: 150,
+              kind: 'build',
+              shape: 'cone',
+              yaw,
+            });
+          } else {
+            room.builtWalls.push({
+              id: `sw_${++room.wallCounter}`,
+              ownerId: fighter.playerId,
+              x: px,
+              y: baseY,
+              z: pz,
+              width: 4.0,
+              height: 0.28,
+              depth: 4.0,
+              hp: 150,
+              maxHp: 150,
+              kind: 'build',
+              shape: 'floor',
+              yaw,
+            });
+          }
+        }
+
+        if (msg.useSlot3 === 'bandage' && fighter.bandages > 0 && fighter.hp < fighter.maxHp) {
+          fighter.bandages -= 1;
+          fighter.hp = applyHealConsumable('bandage', fighter.hp, fighter.maxHp);
+        } else if (msg.useSlot3 && fighter.healRocks > 0) {
+          const applied = applyFortniteConsumable(msg.useSlot3 as HealItemId, fighter.hp, fighter.shield, fighter.maxHp, 100);
+          if (applied.applied) {
+            fighter.healRocks -= 1;
+            fighter.hp = applied.hp;
+            fighter.shield = applied.shield;
+          }
         }
 
         if ((msg.attack === 'light' || msg.attack === 'heavy') && fighter.actionTimer <= 0) {
-          const isHeavy = msg.attack === 'heavy';
-          const cost = isHeavy ? 22 : 10;
+          const cost = 8;
           if (fighter.stamina >= cost) {
             fighter.stamina -= cost;
-            fighter.action = isHeavy ? 'heavy' : 'light';
-            fighter.actionTimer = isHeavy ? 0.36 : 0.22;
+            fighter.attackIndex = (fighter.attackIndex + 1) % 2;
+            fighter.action = 'pickaxe';
+            fighter.actionTimer = 0.34;
+            fighter.actionDuration = 0.34;
 
-            // Server-authoritative melee hit check
-            const reach = isHeavy ? 3.85 : 3.15;
-            const dmg = isHeavy ? stats.heavyDamage : stats.lightDamage;
+            const reach = 3.2;
+            const dmg = stats.pickaxeDamage;
             for (const target of room.fighters.values()) {
               if (target.playerId === fighter.playerId || target.hp <= 0) continue;
               const dx = target.x - fighter.x;
               const dz = target.z - fighter.z;
               const dy = Math.abs(target.y - fighter.y);
               const dist = Math.hypot(dx, dz);
-              if (dist <= reach && dy <= 2.4) {
-                if (target.parryTimer > 0) {
-                  fighter.stunTimer = 1.1;
-                  fighter.action = 'stun';
-                  fighter.vx = -Math.sin(fighter.yaw) * 10;
-                  fighter.vz = -Math.cos(fighter.yaw) * 10;
-                } else {
-                  target.hp = Math.max(0, target.hp - dmg);
-                  fighter.combo += 1;
-                  const dirX = dist > 0.01 ? dx / dist : Math.sin(fighter.yaw);
-                  const dirZ = dist > 0.01 ? dz / dist : Math.cos(fighter.yaw);
-                  const kb = isHeavy ? 14 : 7;
-                  target.vx += dirX * kb;
-                  target.vz += dirZ * kb;
-                  target.vy += isHeavy ? 5 : 2;
-                }
+              if (dist <= reach && dy <= 2.45) {
+                const dmgRes = applyShieldAndHpDamage(target.hp, target.shield, dmg, false);
+                target.hp = dmgRes.hp;
+                target.shield = dmgRes.shield;
+                fighter.combo += 1;
+                const dirX = dist > 0.01 ? dx / dist : Math.sin(fighter.yaw);
+                const dirZ = dist > 0.01 ? dz / dist : Math.cos(fighter.yaw);
+                target.knockbackTimer = 0.2;
+                target.vx += dirX * 5.2;
+                target.vz += dirZ * 5.2;
               }
             }
           }
@@ -747,6 +1220,11 @@ async function startServer() {
       if (cl && cl.playerId) {
         const idx = quickQueue.findIndex((q) => q.playerId === cl.playerId);
         if (idx !== -1) quickQueue.splice(idx, 1);
+        if (cl.roomId) {
+          const room = rooms.get(cl.roomId);
+          const rf = room?.fighters.get(cl.playerId);
+          if (rf) rf.hp = 0;
+        }
         if (clientsByPlayerId.get(cl.playerId)?.ws === ws) {
           clientsByPlayerId.delete(cl.playerId);
           broadcastOnlineList();
@@ -755,34 +1233,44 @@ async function startServer() {
     });
   });
 
-  // 8-second ping/pong heartbeat to immediately mark disconnected/powered-off devices offline
   setInterval(() => {
     let changed = false;
     for (const [ws, cl] of clientsBySocket.entries()) {
-      if (!cl.isAlive) {
+      if (cl.missedPongs >= 2) {
         ws.terminate();
         clientsBySocket.delete(ws);
-        if (cl.playerId && clientsByPlayerId.get(cl.playerId)?.ws === ws) {
-          clientsByPlayerId.delete(cl.playerId);
-          changed = true;
+        if (cl.playerId) {
+          const idx = quickQueue.findIndex((q) => q.playerId === cl.playerId);
+          if (idx !== -1) quickQueue.splice(idx, 1);
+          if (cl.roomId) {
+            const room = rooms.get(cl.roomId);
+            const rf = room?.fighters.get(cl.playerId);
+            if (rf) rf.hp = 0;
+          }
+          if (clientsByPlayerId.get(cl.playerId)?.ws === ws) {
+            clientsByPlayerId.delete(cl.playerId);
+            changed = true;
+          }
         }
         continue;
       }
-      cl.isAlive = false;
-      ws.ping();
+      cl.missedPongs += 1;
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.ping();
+      }
     }
     if (changed) {
       broadcastOnlineList();
     }
-  }, 8000);
+  }, 15000);
 
   const port = Number(process.env.PORT) || 3000;
   server.listen(port, '0.0.0.0', () => {
-    console.log(`Iron Spire server listening on http://0.0.0.0:${port}`);
+    console.log(`Fortnite server listening on http://0.0.0.0:${port}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start Iron Spire server:', err);
+  console.error('Failed to start Fortnite server:', err);
   process.exit(1);
 });

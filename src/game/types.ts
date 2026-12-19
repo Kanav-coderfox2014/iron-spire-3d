@@ -1,125 +1,137 @@
-export type BodyFrame = 'boy' | 'girl';
+export type RarityTier = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic';
+export type MaterialType = 'wood' | 'brick' | 'metal';
+export type BuildShape = 'wall' | 'floor' | 'stairs' | 'cone';
+export type LootPickupMode = 'manual' | 'auto';
+export type SkyPhase = 'bus' | 'skydive' | 'glider' | 'ground';
+export type LobbyPlayMode = 'battle_royale' | 'zero_build' | 'reload' | 'tutorial';
 
-export type HazardType =
-  | 'none'
-  | 'steam_vents'
-  | 'mag_walls'
-  | 'neon_ice'
-  | 'low_gravity'
-  | 'laser_walls'
-  | 'apex_shock';
+export type GunId =
+  | 'rust_pistol'
+  | 'viper_smg'
+  | 'foundry_shotgun'
+  | 'pulse_carbine'
+  | 'marksman_rifle'
+  | 'apex_railgun';
 
-export type RigModuleId =
-  | 'scrap_striker'
-  | 'foundry_juggernaut'
-  | 'kinetic_acrobat'
-  | 'counter_duelist'
-  | 'furnace_berserker'
-  | 'phantom_blink'
-  | 'aegis_warden';
-
-export type ArmorSetId =
-  | 'unplated'
-  | 'scrapyard_ironclad'
-  | 'cobalt_ceramic'
-  | 'valkyrie_titanium'
-  | 'obsidian_carapace'
-  | 'apex_sovereign';
-
-export type RelicId =
-  | 'none'
-  | 'invisibility_cloak'
-  | 'nano_self_repair'
-  | 'titan_aegis'
-  | 'hyper_overdrive'
-  | 'chrono_phase_blink'
-  | 'sovereign_lifesteal'
-  | 'emerald_nova';
+export type MovementItemId = 'grappler' | 'bunker';
+export type HealItemId = 'mini_shield' | 'big_shield' | 'bandage' | 'medkit' | 'chug_splash' | 'heal_rock';
+export type HotbarSlot = 0 | 1 | 2 | 3 | 4 | 5;
 
 export type SkinId =
-  | 'default'
-  | 'cyber_kitsune'
-  | 'royal_valkyrie'
-  | 'shadow_shinobi'
-  | 'solar_paladin'
-  | 'crimson_oni'
-  | 'astral_empress'
-  | 'custom_studio';
+  | 'jonesy_default'
+  | 'blue_squire'
+  | 'brite_bomber'
+  | 'drift'
+  | 'raven'
+  | 'peely'
+  | 'midas'
+  | 'black_knight'
+  | 'omega'
+  | 'galaxy'
+  | 'crimson_vanguard'
+  | 'paragon_cape'
+  | 'azure_mystic'
+  | 'stw_commando'
+  | 'citadel_warden'
+  | 'constructor_penny';
 
-export interface CustomSkinConfig {
-  frontPattern: 'chevron' | 'ribbed' | 'hex' | 'split' | 'reactor';
-  frontPrimary: string;
-  frontSecondary: string;
-  backMotif: 'spine' | 'wings' | 'crest' | 'thruster' | 'halo';
-  backPrimary: string;
-  backSecondary: string;
-  headColor: string;
-  eyeStyle: 'visor' | 'slit' | 'optic' | 'cyber' | 'royal';
-  eyeColor: string;
-  faceDetail: 'none' | 'scar' | 'tattoo' | 'mask_vent' | 'crown_mark';
-}
+export type PickaxeId =
+  | 'px_default'
+  | 'px_rainbow_smash'
+  | 'px_slurp_axe'
+  | 'px_gold_crow'
+  | 'px_rift_edge'
+  | 'px_tech_hammer'
+  | 'px_ninja_katana';
+
+export type GliderId =
+  | 'gl_blue_cruiser'
+  | 'gl_victory_umbrella'
+  | 'gl_cyber_wing'
+  | 'gl_gold_sovereign'
+  | 'gl_comet_rider'
+  | 'gl_crimson_jet'
+  | 'gl_citadel_sail';
+
+export type EmoteId = 'em_boogie' | 'em_floss' | 'em_takel' | 'em_salute' | 'em_hero_pose' | 'em_blade_stance';
 
 export interface CombatHeuristics {
-  aggression: number; // 0..1
-  jumpRate: number; // 0..1
-  kickRatio: number; // 0..1
-  parryReflex: number; // 0..1
-  dashFrequency: number; // 0..1
+  aggression: number;
+  jumpRate: number;
+  kickRatio: number;
+  parryReflex: number;
+  dashFrequency: number;
   matchesLogged: number;
   limbKos: number;
   knockdowns: number;
-  cyberLimbTier: 0 | 1 | 2 | 3;
   scars: number;
   trophies: string[];
   revengeRivals: string[];
 }
 
 export interface FighterLoadout {
-  frame: BodyFrame;
-  rigId: RigModuleId;
-  armorId: ArmorSetId;
-  armorSkinId: string; // 'standard' or spray-painted emerald skin
-  chassisColor: string;
-  coreColor: string;
-  headgearId: string;
-  backGearId: string;
-  emeraldBackGearId: string;
-  auraId: string;
   skinId: SkinId;
-  customSkin: CustomSkinConfig;
-  relicId: RelicId;
-  hairId: string;
-  faceAccessoryId: string;
-  petId: string;
-  weaponTrailId: string;
-  sliders: {
-    centerOfGravity: number; // -1..1
-    limbMass: number; // -1..1
-    dashImpulse: number; // -1..1
-  };
+  pickaxeId: PickaxeId;
+  gliderId: GliderId;
+  backGearId: string;
+  auraId: string;
+  emoteId: EmoteId;
+}
+
+export interface GunDef {
+  id: GunId;
+  name: string;
+  tier: number;
+  defaultRarity: RarityTier;
+  damage: number;
+  pellets: number;
+  fireRate: number;
+  magSize: number;
+  startingReserve: number;
+  reloadSeconds: number;
+  range: number;
+  spread: number;
+  projectileSpeed: number;
+  color: string;
+  desc: string;
+}
+
+export interface HotbarItem {
+  slot: HotbarSlot;
+  kind: 'pickaxe' | 'gun' | 'heal' | 'mobility' | 'empty';
+  name: string;
+  rarity: RarityTier;
+  gunId?: GunId;
+  healId?: HealItemId;
+  movementId?: MovementItemId;
+  magAmmo?: number;
+  magCapacity?: number;
+  reserveAmmo?: number;
+  count?: number;
 }
 
 export interface PlayerProfile {
   playerId: string;
   friendCode: string;
   callsign: string;
-  birthYear: number;
   onboarded: boolean;
   tutorialCompleted: boolean;
-  safeCreds: number;
-  pocketCreds: number;
-  doubleDownStreak: number; // 0..3 -> 1x..8x
-  emeralds: number;
-  highestUnlockedStratum: number; // 1..50
-  highestClearedStratum: number; // 0..50
-  stratumWins: Record<number, number>; // wins on each stratum toward 3-win boss contract
-  bossesDefeated: number[];
-  spireRank: number; // 500 down to 1
+  vbucks: number;
+  goldBars: number;
+  xp: number;
+  victoryCrowns: number;
+  wins: number;
+  elims: number;
   unlockedItems: string[];
-  customSpectrumUnlocked: boolean;
-  customSkinUnlocked: boolean;
-  favoriteArenas: number[];
+  claimedPassTiers: number[];
+  claimedPassKeys?: string[];
   friends: FriendRecord[];
+  lootPickupMode: LootPickupMode;
+  dailyProgress: {
+    chests: number;
+    harvest: number;
+    elims: number;
+  };
   loadout: FighterLoadout;
   heuristics: CombatHeuristics;
 }
@@ -128,136 +140,212 @@ export interface FriendRecord {
   playerId: string;
   friendCode: string;
   callsign: string;
-  spireRank: number;
-  stratum: number;
+  accountLevel: number;
   loadout: FighterLoadout;
   online?: boolean;
 }
 
-export interface RigModuleDef {
-  id: RigModuleId;
+export interface WholeSkinDef {
+  id: SkinId;
   name: string;
-  price: number;
-  role: string;
-  hpBonus: number;
-  speedMult: number;
-  jumpMult: number;
-  damageMult: number;
-  parryWindowMult: number;
-  dashCooldownMult: number;
-  staminaRegenMult: number;
-}
-
-export interface ArmorSetDef {
-  id: ArmorSetId;
-  name: string;
-  bonusHp: number;
-  price: number;
-  metalness: number;
-  roughness: number;
-  plateDensity: number;
+  rarity: RarityTier;
+  vbucksPrice: number;
+  passTier?: number;
+  primary: string;
+  secondary: string;
+  accent: string;
+  skinTone: string;
+  hairColor: string;
+  eyeColor: string;
   desc: string;
 }
 
-export interface TacticalRelicDef {
-  id: RelicId;
+export interface BattlePassTierDef {
+  tier: number;
+  page: number;
+  requiredLevel: number;
+  rewardType: 'skin' | 'pickaxe' | 'glider' | 'backgear' | 'emote' | 'vbucks';
+  itemId: string;
   name: string;
-  emeraldCost: number;
-  summary: string;
-  accent: string;
+  rarity: RarityTier;
+  vbucksAmount?: number;
+  previewColor: string;
+  accentColor: string;
+  desc: string;
+}
+
+export interface MonthlyBattlePassSeason {
+  seasonId: string;
+  monthLabel: string;
+  title: string;
+  subtitle: string;
+  themeColor: string;
+  accentColor: string;
+  daysRemaining: number;
+  tiers: BattlePassTierDef[];
 }
 
 export interface CosmeticItemDef {
   id: string;
   name: string;
-  category:
-    | 'headgear'
-    | 'backgear'
-    | 'aura'
-    | 'armor_skin'
-    | 'hair'
-    | 'face_accessory'
-    | 'pet'
-    | 'emerald_backgear'
-    | 'weapon_trail';
-  currency: 'creds' | 'emeralds';
-  price: number;
-  color?: string;
+  category: 'backgear' | 'aura';
+  vbucksPrice: number;
+  rarity: RarityTier;
+  color: string;
   secondaryColor?: string;
   desc: string;
 }
 
-export interface PremadeSkinDef {
-  id: SkinId;
+export interface PickaxeDef {
+  id: PickaxeId;
   name: string;
-  price: number;
-  primary: string;
-  secondary: string;
-  accent: string;
-  eyeColor: string;
+  rarity: RarityTier;
+  vbucksPrice: number;
+  headColor: string;
+  accentColor: string;
   desc: string;
 }
 
-export interface StratumDef {
-  id: number;
+export interface GliderDef {
+  id: GliderId;
   name: string;
-  tierLabel: 'Lower' | 'High' | 'Summit';
-  floors: number;
-  bossName: string;
-  bossCallsign: string;
-  baseCreds: number;
-  emeraldReward: number;
-  hazard: HazardType;
-  hazardLabel: string;
-  ambientHex: string;
-  accentHex: string;
-  portalCount: number;
+  rarity: RarityTier;
+  vbucksPrice: number;
+  wingColor: string;
+  trimColor: string;
+  desc: string;
 }
 
-export interface ArenaPlatform {
+export interface IslandPoiDef {
   id: string;
+  name: string;
+  x: number;
+  z: number;
+  biome: 'city' | 'meadow' | 'lake' | 'desert' | 'sakura';
+  color: string;
+}
+
+export interface WallSegmentAABB {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  baseY: number;
+  topY: number;
+}
+
+export interface BuildingDoorway {
+  side: 'north' | 'south' | 'east' | 'west';
+  x: number;
+  z: number;
+  approachX: number;
+  approachZ: number;
+}
+
+export interface ArenaBuilding {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  baseY: number;
+  width: number;
+  depth: number;
+  height: number;
+  floors?: number;
+  roofColor?: string;
+  wallColor?: string;
+  doorSide: 'north' | 'south' | 'east' | 'west';
+  doorways: BuildingDoorway[];
+  accentColor: string;
+  walls: WallSegmentAABB[];
+}
+
+export interface TerrainMountain {
+  id: string;
+  x: number;
+  z: number;
+  radius: number;
+  height: number;
+}
+
+export type LootKind =
+  | 'gun'
+  | 'ammo'
+  | 'grappler'
+  | 'bunker'
+  | 'mini_shield'
+  | 'big_shield'
+  | 'bandage'
+  | 'medkit'
+  | 'chug_splash'
+  | 'heal_rock'
+  | 'build_pack';
+
+export interface LootSpawn {
+  id: string;
+  kind: LootKind;
+  gunId?: GunId;
+  rarity?: RarityTier;
+  amount: number;
+  x: number;
+  y: number;
+  z: number;
+  buildingId?: string;
+}
+
+export interface ChestSpawn {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  rare: boolean;
+  buildingId?: string;
+}
+
+export interface HarvestNode {
+  id: string;
+  kind: 'tree' | 'rock' | 'crate';
+  material: MaterialType;
+  x: number;
+  y: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  yieldPerHit: number;
+}
+
+export interface BuiltWallSegment {
+  id: string;
+  ownerId: string;
   x: number;
   y: number;
   z: number;
   width: number;
+  height: number;
   depth: number;
-  thickness: number;
-  floorLevel: number;
-  passThrough: boolean;
-  isRamp?: boolean;
-  rampAxis?: 'x' | 'z';
-  rampSlope?: number;
-}
-
-export interface ArenaPortal {
-  id: string;
-  pairId: string;
-  x: number;
-  y: number;
-  z: number;
-  targetX: number;
-  targetY: number;
-  targetZ: number;
-  color: string;
-}
-
-export interface ArenaHazardZone {
-  id: string;
-  type: HazardType;
-  x: number;
-  y: number;
-  z: number;
-  radius: number;
+  hp: number;
+  maxHp: number;
+  kind: 'build' | 'bunker';
+  shape?: BuildShape;
+  material?: MaterialType;
+  yaw?: number;
 }
 
 export interface ArenaLayout {
-  stratumId: number;
+  islandSeed: number;
+  compact: boolean;
   radius: number;
-  floors: number;
-  platforms: ArenaPlatform[];
-  portals: ArenaPortal[];
-  orbSpawns: Array<{ x: number; y: number; z: number }>;
-  hazards: ArenaHazardZone[];
+  laserStartRadius: number;
+  laserMinRadius: number;
+  laserShrinkPerSec: number;
+  laserCenterX: number;
+  laserCenterZ: number;
+  buildings: ArenaBuilding[];
+  mountains: TerrainMountain[];
+  lootSpawns: LootSpawn[];
+  chests: ChestSpawn[];
+  harvestNodes: HarvestNode[];
   spawnPoints: Array<{ x: number; y: number; z: number; yaw: number }>;
 }
 
@@ -274,17 +362,16 @@ export interface GiftBundle {
   fromCallsign: string;
   toPlayerId: string;
   items: GiftItem[];
-  totalCreds: number;
+  totalVbucks: number;
   createdAt: number;
 }
 
 export type MatchMode =
   | 'exhibition'
   | 'tutorial'
-  | 'spire_duel'
-  | 'spire_boss'
-  | 'online_quick'
-  | 'online_brawl'
+  | 'battle_royale'
+  | 'zero_build'
+  | 'reload'
   | 'friend_duel'
   | 'fight_me';
 
@@ -293,39 +380,171 @@ export interface MatchParticipant {
   callsign: string;
   team: number;
   isLocalPlayer: boolean;
-  isBoss?: boolean;
-  spireRank: number;
+  accountLevel: number;
   loadout: FighterLoadout;
   heuristics?: Partial<CombatHeuristics>;
   spawnIndex: number;
 }
 
+export interface NametagProjection {
+  id: string;
+  callsign: string;
+  xPct: number;
+  yPct: number;
+  inFront: boolean;
+  onScreen: boolean;
+  distance: number;
+  hpPct: number;
+  shieldPct: number;
+  gunName: string;
+}
+
+export interface FloatingDamageEvent {
+  id: number;
+  xPct: number;
+  yPct: number;
+  amount: number;
+  isCrit: boolean;
+  isShield: boolean;
+  age: number;
+}
+
+export interface KillFeedEntry {
+  id: string;
+  killer: string;
+  victim: string;
+  weapon: string;
+  rarity: RarityTier;
+  distance: number;
+}
+
+export interface MinimapFighterBlip {
+  id: string;
+  x: number;
+  z: number;
+  isEnemy: boolean;
+}
+
 export interface CombatSnapshot {
   phase: 'countdown' | 'active' | 'finished';
   countdownValue: number;
-  timeRemaining: number;
+  skyPhase: SkyPhase;
+  altitude: number;
+  busProgress: number;
   playerHp: number;
   playerMaxHp: number;
+  playerShield: number;
+  playerMaxShield: number;
   playerStamina: number;
-  playerArmorBroken: boolean;
+  playerSprinting: boolean;
+  playerSliding: boolean;
   playerCombo: number;
-  playerRelicUsed: boolean;
-  playerRelicActiveLabel: string;
+  buildMode: boolean;
+  zeroBuildMode: boolean;
+  reloadMode: boolean;
+  reloadRebootsActive: boolean;
+  reloadRebootsRemaining: number;
+  rebootTimer: number;
+  activeSlot: HotbarSlot;
+  hotbar: HotbarItem[];
+  slot1: {
+    gunId: GunId | null;
+    gunName: string;
+    rarity: RarityTier;
+    magAmmo: number;
+    magCapacity: number;
+    reserveAmmo: number;
+    reloading: boolean;
+    reloadProgress: number;
+  };
+  slot2: {
+    itemId: MovementItemId;
+    label: string;
+    charges: number;
+    maxCharges: number;
+    activePulling: boolean;
+    pullSecondsLeft: number;
+  };
+  slot3: {
+    activeHeal: HealItemId;
+    miniShields: number;
+    bigShields: number;
+    bandages: number;
+    medkits: number;
+    chugSplashes: number;
+    healRocks: number;
+    healing: boolean;
+    healProgress: number;
+    healLabel: string;
+  };
+  materials: {
+    wood: number;
+    brick: number;
+    metal: number;
+  };
+  activeMaterial: MaterialType;
+  buildShape: BuildShape;
+  lootPickupMode: LootPickupMode;
+  stormPhase: number;
+  stormPhaseSecondsLeft: number;
+  laserRadius: number;
+  laserMaxRadius: number;
+  laserShrinkRate: number;
+  stormCenterX: number;
+  stormCenterZ: number;
+  distanceFromCenter: number;
+  outsideLaser: boolean;
+  nearbyInteractPrompt: string | null;
+  nearbyLootLabel: string | null;
+  nearbyLootPrompt: string | null;
+  playerX: number;
+  playerZ: number;
+  playerYaw: number;
+  islandRadius: number;
+  minimapRivals: MinimapFighterBlip[];
   rivalName: string;
-  rivalRank: number;
+  rivalLevel: number;
   rivalHp: number;
   rivalMaxHp: number;
-  rivalArmorBroken: boolean;
+  rivalShield: number;
   rivalLoadout: FighterLoadout;
+  rivalDistance: number;
+  aimLockedTarget: string | null;
+  opponentTags: NametagProjection[];
+  floatingDamage: FloatingDamageEvent[];
+  killFeed: KillFeedEntry[];
   aliveCount: number;
   totalFighters: number;
   kills: number;
+  xpEarned: number;
+  goldEarned: number;
+  crownsHeld: number;
   damageDealt: number;
-  parriesLanded: number;
   winnerId: string | null;
   winnerCallsign: string | null;
   tutorialStep: number;
   tutorialPrompt: string;
   tutorialDone: boolean;
   bannerMessage: string | null;
+  adsActive?: boolean;
+  thankedBusDriver?: boolean;
+  questsProgress?: {
+    chests: number;
+    harvest: number;
+    elims: number;
+  };
 }
+
+export type ChatChannel = 'global' | 'squad';
+
+export interface ChatMessage {
+  id: string;
+  channel: ChatChannel;
+  senderId: string;
+  senderBaseId?: string;
+  senderCallsign: string;
+  senderSkinId?: SkinId;
+  text: string;
+  createdAt: number;
+}
+

@@ -1,136 +1,440 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  calculateBossEmeraldReward,
-  calculateDoubleDownMultiplier,
-  calculateSpireRank,
+  appendUniqueChatMessage,
+  applyFortniteConsumable,
+  applyHealConsumable,
+  applyShieldAndHpDamage,
+  calculateLevelFromXp,
+  canClaimBattlePassTier,
+  computeAiShotSolution,
+  computeAiSteerPoint,
+  computeBattleBusPose,
   computeFighterStats,
   computeGiftCartTotal,
+  computeNextLaserRadius,
+  computeReloadRebootState,
+  computeStormPhase,
+  createEmptyStarterHotbar,
+  createStartingCombatState,
+  cycleBuildMaterialOrder,
+  cycleBuildShape,
   decodeFightMeDna,
   encodeFightMeDna,
+  findAimAssistTarget,
   generateArenaLayout,
-  isArmorShattered,
+  getBattlePassClaimKey,
+  getBuildMaterialStats,
+  getBuildPieceSurfaceY,
+  getGunDef,
+  getHealConfig,
+  getRarityMultiplier,
+  getTerrainHeightAt,
+  hasLineOfSight,
+  LOBBY_PLAYABLE_MODES,
+  performMagReload,
+  removeFriendRecord,
+  resolveBuildPieceHorizontal,
+  sanitizeChatText,
+  sanitizeLoadout,
+  sanitizeMatchParticipants,
+  shouldAiPrioritizeCombat,
+  snapToBuildGrid,
+  traceBulletSegment,
   updateCombatHeuristics,
+  xpRequiredForLevel,
 } from './rules';
-import { createInitialProfile, RIG_MODULES, STRATA } from './catalog';
+import {
+  BATTLE_PASS_TIERS,
+  createInitialProfile,
+  getMonthlyBattlePassSeason,
+  GUN_CATALOG,
+  PICKAXES,
+  SKIN_CATALOG,
+} from './catalog';
 
-test('STRATA catalog has 50 strata with accurate Stratum 1 and Stratum 50 targets', () => {
-  assert.equal(STRATA.length, 50);
-  assert.equal(STRATA[0].name, 'The Rust Pit');
-  assert.equal(STRATA[0].floors, 2);
-  assert.equal(STRATA[0].bossName, 'IRONJAW RUSK');
-  assert.equal(STRATA[0].baseCreds, 55);
-
-  assert.equal(STRATA[49].name, 'Eternity Apex Pinnacle');
-  assert.equal(STRATA[49].floors, 8);
-  assert.equal(STRATA[49].bossName, '@ETERNAL_OVERLORD');
-  assert.equal(STRATA[49].baseCreds, 42000);
+test('Lobby offers ONLY the 4 requested Fortnite modes without Infinite Royale', () => {
+  assert.deepEqual(
+    LOBBY_PLAYABLE_MODES.map((m) => m.id),
+    ['battle_royale', 'zero_build', 'reload', 'tutorial'],
+  );
+  assert.equal(
+    LOBBY_PLAYABLE_MODES.some((m) => String(m.id).includes('infinite')),
+    false,
+  );
 });
 
-test('Double Down multiplier scales 1x to 8x and Boss Emeralds scale properly', () => {
-  assert.equal(calculateDoubleDownMultiplier(0), 1);
-  assert.equal(calculateDoubleDownMultiplier(1), 2);
-  assert.equal(calculateDoubleDownMultiplier(2), 4);
-  assert.equal(calculateDoubleDownMultiplier(3), 8);
-  assert.equal(calculateDoubleDownMultiplier(10), 8);
-
-  assert.equal(calculateBossEmeraldReward(1), 40);
-  assert.equal(calculateBossEmeraldReward(10), 175);
-  assert.equal(calculateBossEmeraldReward(50), 835);
+test('Everyone starts with Default Jonesy whole skin, zero Boy/Girl frame, and zero Shop gun in loadout', () => {
+  const profile = createInitialProfile('p1', 'FN-1234');
+  assert.equal(profile.loadout.skinId, 'jonesy_default');
+  assert.equal(profile.unlockedItems.includes('jonesy_default'), true);
+  assert.equal('frame' in profile.loadout, false);
+  assert.equal('gunId' in profile.loadout, false);
+  assert.equal('chassisColor' in profile.loadout, false);
+  assert.equal(sanitizeLoadout({ skinId: 'unknown_old' as any }).skinId, 'jonesy_default');
 });
 
-test('Spire Rank reaches #1 when Stratum 50 Boss is cleared', () => {
-  assert.equal(calculateSpireRank(0), 500);
-  assert.equal(calculateSpireRank(25), 250);
-  assert.equal(calculateSpireRank(49), 10);
-  assert.equal(calculateSpireRank(50), 1);
+test('Battle Pass contains Whole Character Skins and respects level progression', () => {
+  const skinTiers = BATTLE_PASS_TIERS.filter((t) => t.rewardType === 'skin');
+  assert.ok(skinTiers.length >= 6);
+  for (const st of skinTiers) {
+    assert.ok(SKIN_CATALOG.some((s) => s.id === st.itemId));
+  }
+  assert.equal(canClaimBattlePassTier(1, 1, []), true);
+  assert.equal(canClaimBattlePassTier(3, 3, []), false);
+  assert.equal(canClaimBattlePassTier(3, 4, []), true);
+  assert.equal(canClaimBattlePassTier(3, 5, [3]), false);
 });
 
-test('Armor shatter triggers strictly below 35% HP when armor is equipped', () => {
-  assert.equal(isArmorShattered(34, 100, 25), true);
-  assert.equal(isArmorShattered(36, 100, 25), false);
-  assert.equal(isArmorShattered(10, 100, 0), false);
+test('Matches begin completely empty except Pickaxe [1] and 0/0/0 materials', () => {
+  const start = createStartingCombatState();
+  assert.equal(start.gunId, null);
+  assert.equal(start.activeSlot, 0);
+  assert.equal(start.shield, 0);
+  assert.equal(start.hp, 100);
+  assert.deepEqual(start.materials, { wood: 0, brick: 0, metal: 0 });
+  assert.equal(start.miniShields + start.bigShields + start.bandages + start.medkits, 0);
+
+  const bar = createEmptyStarterHotbar(PICKAXES[0].name, 'common');
+  assert.equal(bar.length, 6);
+  assert.equal(bar[0].kind, 'pickaxe');
+  for (let i = 1; i < 6; i++) {
+    assert.equal(bar[i].kind, 'empty');
+  }
 });
 
-test('Rig Modules and Armor Sets compute balanced HP and physics stats', () => {
-  assert.equal(RIG_MODULES.length, 7);
-  const profile = createInitialProfile('p1', 'IRON-1234');
-  const baseStats = computeFighterStats(profile.loadout);
-  assert.equal(baseStats.baseHp, 100);
-  assert.equal(baseStats.maxHp, 100);
+test('Reload mode enables automatic Reboots early and disables them in endgame Storm', () => {
+  assert.equal(
+    computeReloadRebootState({ mode: 'reload', laserRadius: 85, rebootsRemaining: 2, stormPhase: 1 }).rebootsActive,
+    true,
+  );
+  assert.equal(
+    computeReloadRebootState({ mode: 'reload', laserRadius: 28, rebootsRemaining: 2, stormPhase: 2 }).rebootsActive,
+    false,
+  );
+  assert.equal(
+    computeReloadRebootState({ mode: 'battle_royale', laserRadius: 85, rebootsRemaining: 2, stormPhase: 1 }).rebootsActive,
+    false,
+  );
+});
 
-  const armoredStats = computeFighterStats({
-    ...profile.loadout,
-    armorId: 'apex_sovereign',
+test('Weapon catalog defines balanced in-match Island guns and reloads from reserve accurately', () => {
+  assert.ok(GUN_CATALOG.length >= 6);
+  assert.equal(getGunDef('nonexistent').id, 'rust_pistol');
+
+  const r1 = performMagReload(0, 25, 10);
+  assert.equal(r1.reloaded, true);
+  assert.equal(r1.magAmmo, 10);
+  assert.equal(r1.reserveAmmo, 15);
+
+  const r2 = performMagReload(4, 3, 10);
+  assert.equal(r2.reloaded, true);
+  assert.equal(r2.magAmmo, 7);
+  assert.equal(r2.reserveAmmo, 0);
+
+  assert.equal(performMagReload(0, 0, 10).reloaded, false);
+});
+
+test('Bandages and Heal items restore exact HP & Shield amounts', () => {
+  const bandage = getHealConfig('bandage');
+  assert.equal(bandage.healAmount, 15);
+  assert.equal(applyHealConsumable('bandage', 70, 100), 85);
+
+  const mini1 = applyFortniteConsumable('mini_shield', 100, 0);
+  assert.equal(mini1.shield, 25);
+  const miniBlocked = applyFortniteConsumable('mini_shield', 100, 50);
+  assert.equal(miniBlocked.applied, false);
+
+  const big = applyFortniteConsumable('big_shield', 100, 50);
+  assert.equal(big.shield, 100);
+
+  const med = applyFortniteConsumable('medkit', 14, 25);
+  assert.equal(med.hp, 100);
+  assert.equal(med.shield, 25);
+
+  const splash = applyFortniteConsumable('chug_splash', 90, 10);
+  assert.equal(splash.hp, 100);
+  assert.equal(splash.shield, 20);
+});
+
+test('Full Island vs Compact Reload/Training Island terrain, multi-door buildings, and slow Storm shrink', () => {
+  const fullIsland = generateArenaLayout(1, { compact: false });
+  const compactIsland = generateArenaLayout(1, { compact: true, training: true });
+
+  assert.ok(fullIsland.radius >= 180);
+  assert.ok(compactIsland.radius < fullIsland.radius && compactIsland.radius >= 95);
+  assert.ok(fullIsland.buildings.length >= 8);
+  assert.ok(compactIsland.buildings.length >= 5);
+  assert.ok(fullIsland.chests.length >= 12);
+  assert.ok(fullIsland.harvestNodes.length >= 16);
+
+  for (const b of [...fullIsland.buildings, ...compactIsland.buildings]) {
+    assert.ok(b.width >= 18);
+    assert.ok(b.height >= 5.3);
+    assert.equal(b.doorways.length, 2);
+  }
+
+  const sp0 = fullIsland.spawnPoints[0];
+  const sp1 = fullIsland.spawnPoints[1];
+  assert.ok(Math.hypot(sp1.x - sp0.x, sp1.z - sp0.z) >= 240);
+
+  const b0 = fullIsland.buildings[0];
+  assert.ok(Math.abs(getTerrainHeightAt(b0.x, b0.z, 1, false) - getTerrainHeightAt(b0.x + b0.width * 0.4, b0.z, 1, false)) < 0.05);
+
+  const rAfter10s = computeNextLaserRadius(fullIsland.laserStartRadius, fullIsland.laserShrinkPerSec, fullIsland.laserMinRadius, 10);
+  assert.ok(rAfter10s < fullIsland.laserStartRadius);
+  assert.equal(computeNextLaserRadius(10, 2, 8, 5), 8);
+});
+
+test('Build piece physics: single Wall blocks horizontally, Stairs slope smoothly upward, Floor forms flat walkable deck', () => {
+  const stairs = { x: 0, y: 2, z: 2.5, width: 3.8, height: 3.0, depth: 5.0, kind: 'build' as const, shape: 'stairs', yaw: 0 };
+  assert.equal(resolveBuildPieceHorizontal(0, 0.5, 2.1, 0.46, stairs), null);
+  const lowY = getBuildPieceSurfaceY(0, 0.5, 2.2, stairs);
+  const midY = getBuildPieceSurfaceY(0, 2.5, 3.6, stairs);
+  const topY = getBuildPieceSurfaceY(0, 4.9, 5.0, stairs);
+  assert.ok(lowY !== null && midY !== null && topY !== null);
+  assert.ok(topY > midY && midY > lowY);
+
+  const floor = { x: 0, y: 5.0, z: 7.0, width: 4.4, height: 0.28, depth: 4.4, kind: 'build' as const, shape: 'floor', yaw: 0 };
+  assert.equal(resolveBuildPieceHorizontal(0, 7.0, 4.5, 0.46, floor), null);
+  assert.equal(getBuildPieceSurfaceY(0, 7.0, 5.3, floor), 5.28);
+
+  const wall = { x: 0, y: 2, z: 2.4, width: 4.6, height: 3.2, depth: 0.46, kind: 'build' as const, shape: 'wall', yaw: 0 };
+  const pushed = resolveBuildPieceHorizontal(0, 2.1, 2.2, 0.46, wall);
+  assert.ok(pushed !== null && pushed.z < 2.1);
+});
+
+test('AI doorway navigation steers around building walls toward entrance', () => {
+  const arena = generateArenaLayout(1, { compact: false });
+  const tiltedTower = arena.buildings.find((b) => b.id === 'bldg_center_ruin')!;
+  const steer = computeAiSteerPoint(22, 0, tiltedTower.x - 4, tiltedTower.z - 3, tiltedTower.id, arena.buildings);
+  assert.ok(Math.abs(steer.z) > 8);
+});
+
+test('Shield damage absorbs gunfire first while Storm bypasses Shield directly to HP', () => {
+  const hitShieldOnly = applyShieldAndHpDamage(100, 50, 30, false);
+  assert.equal(hitShieldOnly.shield, 20);
+  assert.equal(hitShieldOnly.hp, 100);
+  assert.equal(hitShieldOnly.shieldBroken, false);
+
+  const crackShield = applyShieldAndHpDamage(100, 20, 45, false);
+  assert.equal(crackShield.shield, 0);
+  assert.equal(crackShield.hp, 75);
+  assert.equal(crackShield.shieldBroken, true);
+
+  const stormHit = applyShieldAndHpDamage(100, 80, 12, true);
+  assert.equal(stormHit.shield, 80);
+  assert.equal(stormHit.hp, 88);
+  assert.equal(stormHit.shieldBroken, false);
+});
+
+test('Fortnite 4m build grid, Wood/Brick/Metal HP, Roof Cone slope, and shot blocking work cleanly', () => {
+  assert.equal(getBuildMaterialStats('wood').maxHp, 150);
+  assert.equal(getBuildMaterialStats('brick').maxHp, 260);
+  assert.equal(getBuildMaterialStats('metal').maxHp, 400);
+  assert.ok(getRarityMultiplier('mythic') > getRarityMultiplier('common'));
+
+  const snapped = snapToBuildGrid(1.1, 2.0, 1.3, 0.2, 'cone', 2.0);
+  assert.equal(snapped.x % 4, 0);
+  assert.equal(snapped.z % 4, 0);
+
+  const cone = { x: 0, y: 2, z: 0, width: 4, height: 2.3, depth: 4, kind: 'build' as const, shape: 'cone', yaw: 0 };
+  const peakY = getBuildPieceSurfaceY(0, 0, 4.5, cone);
+  const slopeY = getBuildPieceSurfaceY(1.0, 0, 3.4, cone);
+  assert.ok(peakY !== null && slopeY !== null && peakY > slopeY);
+
+  const coneHit = traceBulletSegment(-3, 2.8, 0, 3, 2.8, 0, 1, true, [], [{ ...cone, hp: 150 }]);
+  assert.ok(coneHit !== null && coneHit.kind === 'built_wall');
+});
+
+test('Battle Bus pose, Storm Phases, and XP leveling function deterministically', () => {
+  const startPose = computeBattleBusPose(0, 185);
+  const endPose = computeBattleBusPose(1, 185);
+  assert.ok(startPose.y >= 60 && endPose.y >= 60);
+  assert.ok(Math.hypot(endPose.x - startPose.x, endPose.z - startPose.z) > 250);
+
+  const s1 = computeStormPhase(1, 185);
+  const s4 = computeStormPhase(4, 185);
+  assert.ok(s4.startRadius < s1.startRadius);
+  assert.ok(s4.damagePerSec > s1.damagePerSec);
+
+  assert.equal(xpRequiredForLevel(1), 1500);
+  assert.equal(xpRequiredForLevel(2), 1850);
+  assert.equal(calculateLevelFromXp(0).level, 1);
+  assert.equal(calculateLevelFromXp(1499).level, 1);
+  assert.equal(calculateLevelFromXp(1500).level, 2);
+  assert.equal(calculateLevelFromXp(1500).xpIntoLevel, 0);
+  assert.equal(calculateLevelFromXp(1500 + 1850 + 250).level, 3);
+  assert.equal(calculateLevelFromXp(1500 + 1850 + 250).xpIntoLevel, 250);
+
+  const curSeason = getMonthlyBattlePassSeason(new Date('2026-12-19T12:00:00Z'), 0);
+  const nextSeason = getMonthlyBattlePassSeason(new Date('2026-12-19T12:00:00Z'), 1);
+  assert.equal(curSeason.tiers.length, 24);
+  assert.equal(nextSeason.tiers.length, 24);
+  assert.notEqual(curSeason.seasonId, nextSeason.seasonId);
+  const curSkinIds = curSeason.tiers.filter((t) => t.rewardType === 'skin').map((t) => t.itemId);
+  const nextSkinIds = nextSeason.tiers.filter((t) => t.rewardType === 'skin').map((t) => t.itemId);
+  assert.notDeepEqual(curSkinIds, nextSkinIds);
+
+  const tier1 = curSeason.tiers[0];
+  const tier2 = curSeason.tiers[1];
+  assert.equal(
+    canClaimBattlePassTier(tier1.tier, tier1.requiredLevel, [], curSeason.seasonId, curSeason.tiers),
+    true,
+  );
+  assert.equal(
+    canClaimBattlePassTier(
+      tier2.tier,
+      tier2.requiredLevel,
+      [getBattlePassClaimKey(curSeason.seasonId, tier2.tier)],
+      curSeason.seasonId,
+      curSeason.tiers,
+    ),
+    false,
+  );
+});
+
+test('Bullets cannot tunnel through building walls, roofs, lintels, or rotated built pieces', () => {
+  const arena = generateArenaLayout(1, { compact: true });
+  const keep = arena.buildings.find((b) => b.id === 'compact_center_keep')!;
+  const shotY = keep.baseY + 1.38;
+
+  const westWallX = keep.x - keep.width * 0.5;
+  const bldgHit = traceBulletSegment(westWallX - 4, shotY, 0, westWallX + 4, shotY, 0, 1, true, arena.buildings, []);
+  assert.ok(bldgHit !== null && bldgHit.kind === 'building');
+
+  const roofY = keep.baseY + keep.height + 0.2;
+  const roofHit = traceBulletSegment(keep.x, roofY + 2.5, keep.z, keep.x, keep.baseY + 1.2, keep.z, 1, true, arena.buildings, []);
+  assert.ok(roofHit !== null && roofHit.kind === 'building');
+
+  const builtWall = { x: 0, y: keep.baseY, z: 0, width: 4.6, height: 3.2, depth: 0.46, hp: 115, shape: 'wall', yaw: Math.PI * 0.25 };
+  const wallHit = traceBulletSegment(-3, shotY, -3, 3, shotY, 3, 1, true, [], [builtWall]);
+  assert.ok(wallHit !== null && wallHit.kind === 'built_wall');
+
+  assert.equal(
+    hasLineOfSight(-18, keep.baseY, 0, 18, keep.baseY, 0, 1, true, arena.buildings, []),
+    false,
+  );
+  assert.equal(
+    hasLineOfSight(0, keep.baseY, -16, 0, keep.baseY, 16, 1, true, arena.buildings, []),
+    true,
+  );
+
+  // Unarmed bot does not rush far enemies without a gun
+  assert.equal(shouldAiPrioritizeCombat({ enemyDist: 25, hasLos: true, aggroTimer: 0, totalAmmo: 0, hasGun: false, hpRatio: 1 }), false);
+  assert.equal(shouldAiPrioritizeCombat({ enemyDist: 8, hasLos: true, aggroTimer: 0, totalAmmo: 0, hasGun: false, hpRatio: 1 }), true);
+});
+
+test('Aim assist locks onto visible opponents inside cone and AI shot solution misses naturally', () => {
+  const arena = generateArenaLayout(1, { compact: true });
+  const keep = arena.buildings.find((b) => b.id === 'compact_center_keep')!;
+  const shooter = { id: 'p1', x: 0, y: keep.baseY, z: -30, team: 1 };
+  const target = { id: 'e1', callsign: 'PeelyBot99', x: 3.2, y: keep.baseY, z: -12, hp: 100, team: 2 };
+  const lock = findAimAssistTarget({
+    shooter,
+    aimYaw: 0,
+    maxRange: 95,
+    candidates: [target],
+    islandSeed: 1,
+    compact: true,
+    buildings: [],
+    builtWalls: [],
   });
-  assert.equal(armoredStats.armorHp, 110);
-  assert.equal(armoredStats.maxHp, 210);
+  assert.ok(lock !== null && lock.targetId === 'e1');
+
+  const aim = computeAiShotSolution({
+    shooterX: 0,
+    shooterY: 0,
+    shooterZ: 0,
+    targetX: 0,
+    targetY: 0,
+    targetZ: 20,
+    targetVx: 9,
+    targetVz: 0,
+    randYaw: 1,
+    randPitch: 1,
+    randPause: 0.5,
+  });
+  assert.ok(aim.aimYaw > 0.11);
+  assert.ok(aim.skill < 0.75);
 });
 
-test('Fight Me DNA encodes and decodes fighter build and heuristics cleanly', () => {
-  const profile = createInitialProfile('player-xyz', 'IRON-9988');
-  profile.callsign = 'VALK_PRIME';
-  profile.loadout.frame = 'girl';
-  profile.loadout.armorId = 'valkyrie_titanium';
-  profile.loadout.chassisColor = '#1D4ED8';
+test('Fighter uniform stats, DNA encode/decode, heuristics, gift total, and friend helpers work cleanly', () => {
+  const profile = createInitialProfile('player-xyz', 'FN-9988');
+  profile.callsign = 'PEELY_FN';
+  profile.loadout.skinId = 'peely';
+  const stats = computeFighterStats(profile.loadout);
+  assert.equal(stats.maxHp, 100);
+
   const dna = encodeFightMeDna(profile);
   const decoded = decodeFightMeDna(dna);
-
   assert.ok(decoded);
-  assert.equal(decoded.playerId, 'player-xyz');
-  assert.equal(decoded.callsign, 'VALK_PRIME');
-  assert.equal(decoded.loadout.frame, 'girl');
-  assert.equal(decoded.loadout.armorId, 'valkyrie_titanium');
-});
+  assert.equal(decoded.loadout.skinId, 'peely');
 
-test('Heuristics update blends stats, tracks cyber limb tiers, and manages revenge rivals', () => {
-  const profile = createInitialProfile('p1', 'IRON-0001');
-  let h = profile.heuristics;
-  h = updateCombatHeuristics(h, {
-    aggression: 0.9,
-    jumpRate: 0.7,
-    kickRatio: 0.6,
-    parryReflex: 0.8,
-    dashFrequency: 0.5,
-    won: false,
-    limbKo: true,
-    knockdown: true,
-    rivalCallsign: 'IRONJAW RUSK',
-  });
-  h = updateCombatHeuristics(h, {
+  const nextH = updateCombatHeuristics(profile.heuristics, {
     aggression: 0.8,
-    jumpRate: 0.6,
+    jumpRate: 0.5,
     kickRatio: 0.5,
-    parryReflex: 0.7,
+    parryReflex: 0.5,
     dashFrequency: 0.6,
     won: true,
-    limbKo: true,
+    limbKo: false,
     knockdown: false,
-    rivalCallsign: 'IRONJAW RUSK',
   });
-  assert.equal(h.matchesLogged, 2);
-  assert.equal(h.limbKos, 2);
-  assert.equal(h.cyberLimbTier, 1);
-  assert.equal(h.revengeRivals.length, 0);
-});
+  assert.equal(nextH.matchesLogged, 1);
 
-test('Huge 3D Arena Layout generates multi-floor platforms, warp portals, and open spawns', () => {
-  const arena1 = generateArenaLayout(1);
-  assert.equal(arena1.floors, 2);
-  assert.ok(arena1.radius >= 50);
-  assert.ok(arena1.portals.length >= 2);
-  assert.equal(arena1.spawnPoints.length, 6);
+  assert.equal(computeGiftCartTotal([{ itemId: 'drift', name: 'Drift', category: 'skin', price: 1500 }]), 1500);
 
-  const arena50 = generateArenaLayout(50);
-  assert.equal(arena50.floors, 8);
-  assert.equal(arena50.portals.length, 4);
-  assert.ok(arena50.hazards.length >= 4);
-});
-
-test('Gift Cart total calculates multi-item bundle sums accurately', () => {
-  const total = computeGiftCartTotal([
-    { itemId: 'a', name: 'A', category: 'armor', price: 280 },
-    { itemId: 'b', name: 'B', category: 'headgear', price: 520 },
+  const cleaned = sanitizeMatchParticipants([
+    { id: 'self', callsign: 'A', team: 1, isLocalPlayer: true, accountLevel: 1, loadout: profile.loadout, spawnIndex: 0 },
+    { id: 'bot', callsign: 'B', team: 1, isLocalPlayer: true, accountLevel: 2, loadout: profile.loadout, spawnIndex: 1 },
   ]);
-  assert.equal(total, 800);
+  assert.equal(cleaned.length, 2);
+  assert.equal(cleaned[1].isLocalPlayer, false);
+
+  const friends = [
+    { playerId: 'f1', friendCode: 'FN-1111', callsign: 'A', accountLevel: 1, loadout: profile.loadout },
+    { playerId: 'f2', friendCode: 'FN-2222', callsign: 'B', accountLevel: 2, loadout: profile.loadout },
+  ];
+  assert.equal(removeFriendRecord(friends, 'f1').length, 1);
 });
+
+test('Build shape cycling (N) and material cycling (V) follow exact order, and chat helpers deduplicate cleanly', () => {
+  let shape = cycleBuildShape('wall');
+  assert.equal(shape, 'floor');
+  shape = cycleBuildShape(shape);
+  assert.equal(shape, 'stairs');
+  shape = cycleBuildShape(shape);
+  assert.equal(shape, 'cone');
+  shape = cycleBuildShape(shape);
+  assert.equal(shape, 'wall');
+
+  let mat = cycleBuildMaterialOrder('wood');
+  assert.equal(mat, 'brick');
+  mat = cycleBuildMaterialOrder(mat);
+  assert.equal(mat, 'metal');
+  mat = cycleBuildMaterialOrder(mat);
+  assert.equal(mat, 'wood');
+
+  assert.equal(sanitizeChatText('  gg   bro\n\tnice cone!  '), 'gg bro nice cone!');
+  assert.equal(sanitizeChatText('   '), '');
+  assert.equal(sanitizeChatText('a'.repeat(300), 220).length, 220);
+
+  const msg1 = {
+    id: 'm1',
+    channel: 'global' as const,
+    senderId: 'p1',
+    senderCallsign: 'JONESY',
+    text: 'Ready up!',
+    createdAt: 1000,
+  };
+  let list = appendUniqueChatMessage([], msg1, 2);
+  list = appendUniqueChatMessage(list, msg1, 2);
+  assert.equal(list.length, 1);
+  list = appendUniqueChatMessage(list, { ...msg1, id: 'm2', text: 'Dropping Tilted' }, 2);
+  list = appendUniqueChatMessage(list, { ...msg1, id: 'm3', text: 'On me!' }, 2);
+  assert.equal(list.length, 2);
+  assert.equal(list[0].id, 'm2');
+  assert.equal(list[1].id, 'm3');
+});
+

@@ -1,1066 +1,821 @@
-import React, { useState } from 'react';
-import { Gift, Palette, Send, Sparkles, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
 import {
-  ARMOR_SETS,
-  CHASSIS_PRESETS,
-  CORE_PRESETS,
-  CRED_COSMETICS,
-  EMERALD_VAULT_ITEMS,
-  PREMADE_SKINS,
-  RIG_MODULES,
-  TACTICAL_RELICS,
+  Check,
+  Gift,
+  Lock,
+  Plus,
+  ShoppingBag,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  EMOTES,
+  GLIDERS,
+  LOCKER_EXTRAS,
+  PICKAXES,
+  RARITY_COLORS,
+  SKIN_CATALOG,
 } from '../game/catalog';
-import { computeFighterStats, computeGiftCartTotal } from '../game/rules';
-import { FighterPose } from '../game/threeFighter';
+import { computeGiftCartTotal } from '../game/rules';
 import {
-  CustomSkinConfig,
+  EmoteId,
   GiftItem,
+  GliderId,
+  PickaxeId,
   PlayerProfile,
+  RarityTier,
+  SkinId,
 } from '../game/types';
+import { FighterAvatar } from './FighterAvatar';
 import { FighterPreview3D } from './FighterPreview3D';
+
+export type LockerShopTab = 'outfits' | 'gear' | 'extras' | 'shop';
 
 interface RigWorkshopModalProps {
   profile: PlayerProfile;
-  onUpdateProfile: (updater: (prev: PlayerProfile) => PlayerProfile) => void;
-  onSendGiftBatch: (toPlayerId: string, items: GiftItem[]) => Promise<boolean>;
+  initialTab?: LockerShopTab;
+  initialGiftFriendId?: string | null;
+  onUpdateCallsign: (callsign: string) => void;
+  onEquipSkin: (skinId: SkinId) => void;
+  onEquipPickaxe: (pickaxeId: PickaxeId) => void;
+  onEquipGlider: (gliderId: GliderId) => void;
+  onEquipBackGear: (backGearId: string) => void;
+  onEquipAura: (auraId: string) => void;
+  onEquipEmote: (emoteId: EmoteId) => void;
+  onBuyItem: (itemId: string, price: number) => void;
+  onSendGiftCart: (
+    friendId: string,
+    items: GiftItem[],
+  ) => Promise<{ ok: boolean; error?: string }>;
   onClose: () => void;
 }
 
-type WorkshopTab = 'chassis' | 'armor' | 'appearance' | 'vault';
+interface ShopCatalogEntry {
+  id: string;
+  name: string;
+  category: 'Skin' | 'Pickaxe' | 'Glider' | 'Back Bling' | 'Contrail' | 'Emote';
+  rarity: RarityTier;
+  price: number;
+  accent: string;
+  desc: string;
+}
 
 export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
   profile,
-  onUpdateProfile,
-  onSendGiftBatch,
+  initialTab = 'outfits',
+  initialGiftFriendId = null,
+  onUpdateCallsign,
+  onEquipSkin,
+  onEquipPickaxe,
+  onEquipGlider,
+  onEquipBackGear,
+  onEquipAura,
+  onEquipEmote,
+  onBuyItem,
+  onSendGiftCart,
   onClose,
 }) => {
-  const [tab, setTab] = useState<WorkshopTab>('chassis');
-  const [previewView, setPreviewView] = useState<'side' | 'front' | 'back'>('front');
-  const [previewPose, setPreviewPose] = useState<FighterPose>('idle');
-  const [shatteredPreview, setShatteredPreview] = useState(false);
-
+  const [tab, setTab] = useState<LockerShopTab>(initialTab);
   const [callsignDraft, setCallsignDraft] = useState(profile.callsign);
+  const [previewPose, setPreviewPose] = useState<'idle' | 'emote' | 'pickaxe' | 'glider'>('idle');
+  const [giftFriendId, setGiftFriendId] = useState<string>(
+    initialGiftFriendId || profile.friends[0]?.playerId || '',
+  );
   const [giftCart, setGiftCart] = useState<GiftItem[]>([]);
-  const [giftTargetId, setGiftTargetId] = useState(profile.friends[0]?.playerId ?? '');
-  const [giftStatus, setGiftStatus] = useState('');
+  const [giftStatus, setGiftStatus] = useState<string | null>(null);
+  const [sendingGift, setSendingGift] = useState(false);
 
-  const [skinStudioOpen, setSkinStudioOpen] = useState(false);
+  const unlockedSet = useMemo(() => new Set(profile.unlockedItems), [profile.unlockedItems]);
 
-  const stats = computeFighterStats(profile.loadout);
+  const shopEntries = useMemo<ShopCatalogEntry[]>(() => {
+    const skins: ShopCatalogEntry[] = SKIN_CATALOG.filter((s) => s.vbucksPrice > 0).map((s) => ({
+      id: s.id,
+      name: s.name,
+      category: 'Skin',
+      rarity: s.rarity,
+      price: s.vbucksPrice,
+      accent: s.accent,
+      desc: s.desc,
+    }));
+    const picks: ShopCatalogEntry[] = PICKAXES.filter((p) => p.vbucksPrice > 0).map((p) => ({
+      id: p.id,
+      name: p.name,
+      category: 'Pickaxe',
+      rarity: p.rarity,
+      price: p.vbucksPrice,
+      accent: p.accentColor,
+      desc: p.desc,
+    }));
+    const gliders: ShopCatalogEntry[] = GLIDERS.filter((g) => g.vbucksPrice > 0).map((g) => ({
+      id: g.id,
+      name: g.name,
+      category: 'Glider',
+      rarity: g.rarity,
+      price: g.vbucksPrice,
+      accent: g.wingColor,
+      desc: g.desc,
+    }));
+    const extras: ShopCatalogEntry[] = LOCKER_EXTRAS.filter((e) => e.vbucksPrice > 0).map((e) => ({
+      id: e.id,
+      name: e.name,
+      category: e.category === 'backgear' ? 'Back Bling' : 'Contrail',
+      rarity: e.rarity,
+      price: e.vbucksPrice,
+      accent: e.color,
+      desc: e.desc,
+    }));
+    const emotes: ShopCatalogEntry[] = EMOTES.filter((em) => em.vbucksPrice > 0).map((em) => ({
+      id: em.id,
+      name: em.name,
+      category: 'Emote',
+      rarity: 'rare',
+      price: em.vbucksPrice,
+      accent: '#FACC15',
+      desc: em.desc,
+    }));
+    return [...skins, ...picks, ...gliders, ...extras, ...emotes];
+  }, []);
+
   const giftTotal = computeGiftCartTotal(giftCart);
 
-  const isUnlocked = (id: string) => profile.unlockedItems.includes(id);
+  const addToGiftCart = (entry: ShopCatalogEntry) => {
+    setGiftCart((prev) =>
+      prev.some((x) => x.itemId === entry.id)
+        ? prev
+        : [
+            ...prev,
+            {
+              itemId: entry.id,
+              name: entry.name,
+              category: entry.category,
+              price: entry.price,
+            },
+          ],
+    );
+    setGiftStatus(null);
+  };
 
-  const buyOrEquipCredItem = (id: string, price: number, apply: (prev: PlayerProfile) => PlayerProfile) => {
-    if (isUnlocked(id) || price === 0) {
-      onUpdateProfile(apply);
+  const handleDispatchGift = async () => {
+    if (!giftFriendId) {
+      setGiftStatus('Add a Squad friend first to send gifts.');
       return;
     }
-    if (profile.safeCreds < price) return;
-    onUpdateProfile((prev) => {
-      const next = apply(prev);
-      return {
-        ...next,
-        safeCreds: prev.safeCreds - price,
-        unlockedItems: [...prev.unlockedItems, id],
-      };
-    });
-  };
-
-  const buyOrEquipEmeraldItem = (id: string, cost: number, apply: (prev: PlayerProfile) => PlayerProfile) => {
-    if (isUnlocked(id) || cost === 0) {
-      onUpdateProfile(apply);
-      return;
-    }
-    if (profile.emeralds < cost) return;
-    onUpdateProfile((prev) => {
-      const next = apply(prev);
-      return {
-        ...next,
-        emeralds: prev.emeralds - cost,
-        unlockedItems: [...prev.unlockedItems, id],
-      };
-    });
-  };
-
-  const addToGiftCart = (item: GiftItem) => {
-    setGiftStatus('');
-    setGiftCart((prev) => [...prev, item]);
-  };
-
-  const handleSendCart = async () => {
     if (giftCart.length === 0) return;
-    if (!giftTargetId) {
-      setGiftStatus('Add a friend first to send gifts.');
+    if (profile.vbucks < giftTotal) {
+      setGiftStatus('Not enough V-Bucks for this gift bundle.');
       return;
     }
-    if (profile.safeCreds < giftTotal) {
-      setGiftStatus('Insufficient Safe Creds for this gift bundle.');
-      return;
-    }
-    const ok = await onSendGiftBatch(giftTargetId, giftCart);
-    if (ok) {
-      onUpdateProfile((prev) => ({
-        ...prev,
-        safeCreds: Math.max(0, prev.safeCreds - giftTotal),
-      }));
+    setSendingGift(true);
+    const res = await onSendGiftCart(giftFriendId, giftCart);
+    setSendingGift(false);
+    if (res.ok) {
       setGiftCart([]);
-      setGiftStatus('Gift bundle dispatched!');
+      setGiftStatus('Gift sent to Squad friend!');
     } else {
-      setGiftStatus('Failed to dispatch gift bundle.');
+      setGiftStatus(res.error || 'Failed to deliver gift.');
     }
   };
 
-  const updateCustomSkin = (patch: Partial<CustomSkinConfig>) => {
-    onUpdateProfile((prev) => ({
-      ...prev,
-      loadout: {
-        ...prev.loadout,
-        skinId: 'custom_studio',
-        customSkin: { ...prev.loadout.customSkin, ...patch },
-      },
-    }));
-  };
+  const tabs: Array<{ id: LockerShopTab; label: string }> = [
+    { id: 'outfits', label: 'Outfits' },
+    { id: 'gear', label: 'Pickaxes & Gliders' },
+    { id: 'extras', label: 'Back Bling & Emotes' },
+    { id: 'shop', label: 'Item Shop' },
+  ];
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-3 sm:p-5"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-3 sm:p-6 overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label="Rig Workshop and Customizer"
+      aria-label="Locker and Item Shop"
     >
-      <div className="animate-modal-enter w-full max-w-6xl h-[90vh] flex flex-col rounded-xl border border-white/15 bg-[#12161F] shadow-2xl overflow-hidden">
+      <div className="animate-modal-enter w-full max-w-6xl rounded-2xl border-2 border-sky-400/50 bg-gradient-to-b from-[#0E245E] to-[#081229] shadow-2xl overflow-hidden my-auto">
         {/* Top Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 border-b border-white/10 bg-[#0E1118]">
-          <div className="flex items-center gap-4">
-            <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
-              RIG WORKSHOP &amp; CUSTOMIZER
-            </h2>
-            <div className="flex items-center gap-3 text-xs font-mono-tabular">
-              <span className="text-amber-400 font-bold">
-                {profile.safeCreds.toLocaleString()} Safe Creds
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="text-emerald-400 font-bold">
-                {profile.emeralds.toLocaleString()} ◈ Emeralds
-              </span>
-            </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-sky-400/25 bg-[#09183F]">
+          <div className="flex flex-wrap items-center gap-2">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setTab(t.id);
+                  if (t.id === 'gear') setPreviewPose('pickaxe');
+                  else if (t.id === 'extras') setPreviewPose('emote');
+                  else setPreviewPose('idle');
+                }}
+                className={`rounded-xl px-4 py-2 font-display text-lg font-black italic uppercase tracking-wider cursor-pointer transition-colors ${
+                  tab === t.id
+                    ? 'bg-[#FACC15] text-[#09132B]'
+                    : 'bg-[#0D2154] text-sky-100 hover:bg-[#1A3987]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Rig Workshop"
-            className="rounded-lg border border-white/15 p-2 text-slate-300 hover:text-white cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
 
-        {/* Main 2-Column Body */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12">
-          {/* Left: Live 3D Turntable & Computed Stats */}
-          <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0D1017] p-4 flex flex-col gap-3 overflow-y-auto">
-            <FighterPreview3D
-              loadout={profile.loadout}
-              view={previewView}
-              pose={previewPose}
-              shattered={shatteredPreview}
-              height={280}
-            />
-
-            {/* View & Pose Controls */}
-            <div className="grid grid-cols-3 gap-1.5">
-              {(['side', 'front', 'back'] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => setPreviewView(v)}
-                  className={`py-1.5 rounded text-xs font-semibold capitalize cursor-pointer ${
-                    previewView === v
-                      ? 'bg-amber-500 text-[#0B0D11]'
-                      : 'bg-[#171B24] text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {v} View
-                </button>
-              ))}
+          <div className="flex items-center gap-3">
+            <div className="rounded-xl border border-[#38BDF8]/40 bg-[#061029] px-3.5 py-1.5 flex items-center gap-2">
+              <span className="h-5 w-5 rounded-full bg-[#38BDF8] text-[#09132B] font-display text-xs font-black flex items-center justify-center">
+                V
+              </span>
+              <span className="font-mono-tabular text-sm font-bold text-white">
+                {profile.vbucks.toLocaleString()}
+              </span>
             </div>
-
-            <div className="grid grid-cols-4 gap-1.5">
-              {(['idle', 'light', 'heavy', 'parry'] as const).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setPreviewPose(p)}
-                  className={`py-1.5 rounded text-xs font-semibold capitalize cursor-pointer ${
-                    previewPose === p
-                      ? 'bg-sky-400 text-[#0B0D11]'
-                      : 'bg-[#171B24] text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {p === 'light' ? 'Strike' : p === 'heavy' ? 'Kick' : p}
-                </button>
-              ))}
-            </div>
-
             <button
               type="button"
-              onClick={() => setShatteredPreview((s) => !s)}
-              className={`w-full py-1.5 rounded border text-xs font-semibold cursor-pointer ${
-                shatteredPreview
-                  ? 'border-red-500 bg-red-500/15 text-red-300'
-                  : 'border-white/10 bg-[#171B24] text-slate-300'
-              }`}
+              onClick={onClose}
+              className="rounded-xl border border-sky-400/30 bg-[#0D2154] p-2 text-sky-200 hover:text-white cursor-pointer"
+              aria-label="Close Locker"
             >
-              {shatteredPreview ? 'Shattered Armor (<35% HP): ON' : 'Preview Shattered Armor (<35% HP)'}
+              <X className="w-5 h-5" />
             </button>
+          </div>
+        </div>
 
-            {/* Computed Telemetry */}
-            <div className="grid grid-cols-2 gap-2 text-xs font-mono-tabular border-t border-white/10 pt-3">
-              <div className="rounded bg-[#0B0D11] p-2 border border-white/10">
-                <div className="text-slate-400 text-[10px]">TOTAL HP</div>
-                <div className="text-white font-bold">{stats.maxHp} ({stats.baseHp}+{stats.armorHp})</div>
+        <div className="grid grid-cols-1 lg:grid-cols-12">
+          {/* Left 3D Preview Stage */}
+          <div className="lg:col-span-4 bg-[#071434] border-b lg:border-b-0 lg:border-r border-sky-400/25 p-5 flex flex-col items-center justify-between">
+            <div className="w-full flex items-center justify-between gap-2">
+              <span className="text-[11px] font-mono-tabular uppercase tracking-widest text-[#FACC15] font-bold">
+                Equipped Locker
+              </span>
+              <div className="flex gap-1">
+                {(['idle', 'pickaxe', 'glider', 'emote'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPreviewPose(p)}
+                    className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase cursor-pointer ${
+                      previewPose === p
+                        ? 'bg-[#FACC15] text-[#09132B]'
+                        : 'bg-[#0E245E] text-sky-200'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
               </div>
-              <div className="rounded bg-[#0B0D11] p-2 border border-white/10">
-                <div className="text-slate-400 text-[10px]">STRIKE / KICK</div>
-                <div className="text-amber-400 font-bold">{stats.lightDamage} / {stats.heavyDamage} DMG</div>
-              </div>
-              <div className="rounded bg-[#0B0D11] p-2 border border-white/10">
-                <div className="text-slate-400 text-[10px]">SPEED / JUMP</div>
-                <div className="text-sky-400 font-bold">{stats.speed.toFixed(1)} / {stats.jumpForce.toFixed(1)}</div>
-              </div>
-              <div className="rounded bg-[#0B0D11] p-2 border border-white/10">
-                <div className="text-slate-400 text-[10px]">CYBER LIMB TIER</div>
-                <div className="text-emerald-400 font-bold">Tier {profile.heuristics.cyberLimbTier}</div>
+            </div>
+
+            <FighterPreview3D
+              loadout={profile.loadout}
+              width={260}
+              height={320}
+              pose={previewPose}
+            />
+
+            {/* Player Name Editor */}
+            <div className="w-full space-y-2 pt-3 border-t border-sky-400/20">
+              <label className="text-[10px] font-mono-tabular uppercase tracking-widest text-sky-300 block">
+                Display Name
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  maxLength={16}
+                  value={callsignDraft}
+                  onChange={(e) => setCallsignDraft(e.target.value)}
+                  className="flex-1 rounded-lg border border-sky-400/35 bg-[#061029] px-3 py-1.5 font-display text-lg font-bold uppercase text-white focus:border-[#FACC15] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateCallsign(
+                      callsignDraft.trim().toUpperCase().slice(0, 16) || 'JONESY_01',
+                    )
+                  }
+                  className="rounded-lg bg-[#1D4ED8] hover:bg-[#FACC15] hover:text-[#09132B] px-3 py-1.5 font-display text-sm font-bold uppercase text-white cursor-pointer"
+                >
+                  Save
+                </button>
               </div>
             </div>
           </div>
 
-          {/* Right: 4 Tabs Content */}
-          <div className="lg:col-span-8 flex flex-col min-h-0">
-            <div className="flex flex-wrap items-center gap-1.5 px-5 py-3 border-b border-white/10 bg-[#0E1118]">
-              {(
-                [
-                  { id: 'chassis', label: '1. Chassis & Tuning' },
-                  { id: 'armor', label: '2. Armor Shop' },
-                  { id: 'appearance', label: '3. Appearance & Gear' },
-                  { id: 'vault', label: '4. Emerald Vault ◈' },
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTab(t.id)}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer ${
-                    tab === t.id
-                      ? t.id === 'vault'
-                        ? 'bg-emerald-500 text-[#0B0D11]'
-                        : 'bg-amber-500 text-[#0B0D11]'
-                      : 'bg-[#171B24] text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-5 space-y-6">
-              {/* TAB 1: CHASSIS & TUNING */}
-              {tab === 'chassis' && (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label htmlFor="ws-callsign" className="block text-xs font-semibold text-slate-300 mb-1.5">
-                        Callsign Editor
-                      </label>
-                      <div className="flex gap-2">
-                        <input
-                          id="ws-callsign"
-                          type="text"
-                          maxLength={16}
-                          value={callsignDraft}
-                          onChange={(e) => setCallsignDraft(e.target.value)}
-                          className="flex-1 rounded-lg border border-white/15 bg-[#0B0D11] px-3 py-2 text-sm font-mono-tabular text-white"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const clean = callsignDraft.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '');
-                            if (clean.length >= 2) {
-                              onUpdateProfile((prev) => ({ ...prev, callsign: clean }));
-                            }
-                          }}
-                          className="px-3.5 py-2 rounded-lg bg-amber-500 text-[#0B0D11] text-xs font-bold cursor-pointer"
-                        >
-                          Save
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <span className="block text-xs font-semibold text-slate-300 mb-1.5">
-                        Body Frame Switcher
-                      </span>
-                      <div className="grid grid-cols-2 gap-2">
-                        {(['boy', 'girl'] as const).map((fr) => (
-                          <button
-                            key={fr}
-                            type="button"
-                            onClick={() =>
-                              onUpdateProfile((prev) => ({
-                                ...prev,
-                                loadout: { ...prev.loadout, frame: fr },
-                              }))
-                            }
-                            className={`py-2 rounded-lg border text-xs font-bold cursor-pointer ${
-                              profile.loadout.frame === fr
-                                ? 'border-amber-500 bg-amber-500/15 text-white'
-                                : 'border-white/10 bg-[#0B0D11] text-slate-400'
-                            }`}
-                          >
-                            {fr === 'boy' ? 'Boy Frame' : 'Girl Frame'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 3 Physics Sliders */}
-                  <div className="rounded-xl border border-white/10 bg-[#0B0D11] p-4 space-y-3">
-                    <h3 className="font-display text-lg font-bold text-white">Physics Tuning Sliders</h3>
-                    {(
-                      [
-                        { key: 'centerOfGravity', label: 'Center of Gravity (Knockback vs Leap)' },
-                        { key: 'limbMass', label: 'Limb Mass (Damage vs Speed)' },
-                        { key: 'dashImpulse', label: 'Dash Impulse (Burst Distance vs Cooldown)' },
-                      ] as const
-                    ).map((sl) => (
-                      <div key={sl.key} className="flex items-center gap-4">
-                        <label htmlFor={`slider-${sl.key}`} className="w-56 text-xs text-slate-300">
-                          {sl.label}
-                        </label>
-                        <input
-                          id={`slider-${sl.key}`}
-                          type="range"
-                          min={-1}
-                          max={1}
-                          step={0.1}
-                          value={profile.loadout.sliders[sl.key]}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            onUpdateProfile((prev) => ({
-                              ...prev,
-                              loadout: {
-                                ...prev.loadout,
-                                sliders: { ...prev.loadout.sliders, [sl.key]: val },
-                              },
-                            }));
-                          }}
-                          className="flex-1 accent-amber-500"
-                        />
-                        <span className="w-10 text-right text-xs font-mono-tabular text-amber-400">
-                          {profile.loadout.sliders[sl.key].toFixed(1)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* 7 Rig Modules */}
+          {/* Right Tab Content */}
+          <div className="lg:col-span-8 p-5 sm:p-6 max-h-[72vh] overflow-y-auto space-y-6">
+            {tab === 'outfits' && (
+              <div>
+                <div className="flex items-center justify-between mb-3">
                   <div>
-                    <h3 className="font-display text-xl font-bold text-white mb-2.5">
-                      Rig Modules (7 Balanced Frames)
+                    <h3 className="font-display text-2xl font-black italic uppercase text-white">
+                      Character Outfits
                     </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {RIG_MODULES.map((rig) => {
-                        const owned = isUnlocked(rig.id) || rig.price === 0;
-                        const equipped = profile.loadout.rigId === rig.id;
-                        return (
-                          <div
-                            key={rig.id}
-                            className={`rounded-lg border p-3.5 ${
-                              equipped
-                                ? 'border-amber-500 bg-amber-500/10'
-                                : 'border-white/10 bg-[#0B0D11]'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-display text-lg font-bold text-white">{rig.name}</span>
-                              <span className="text-xs font-mono-tabular text-amber-400">
-                                {owned ? (equipped ? 'EQUIPPED' : 'OWNED') : `${rig.price} Creds`}
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-400 mt-1">{rig.role}</p>
-                            <div className="mt-2.5 flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                disabled={!owned && profile.safeCreds < rig.price}
-                                onClick={() =>
-                                  buyOrEquipCredItem(rig.id, rig.price, (prev) => ({
-                                    ...prev,
-                                    loadout: { ...prev.loadout, rigId: rig.id },
-                                  }))
-                                }
-                                className={`px-3 py-1.5 rounded text-xs font-bold cursor-pointer ${
-                                  equipped
-                                    ? 'bg-amber-500 text-[#0B0D11]'
-                                    : owned || profile.safeCreds >= rig.price
-                                    ? 'bg-[#1A202C] hover:bg-amber-500 hover:text-[#0B0D11] text-white'
-                                    : 'bg-[#141821] text-slate-600 cursor-not-allowed'
-                                }`}
-                              >
-                                {equipped ? 'Active' : owned ? 'Equip' : `Buy ${rig.price}`}
-                              </button>
-                              {rig.price > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    addToGiftCart({
-                                      itemId: rig.id,
-                                      name: rig.name,
-                                      category: 'rig',
-                                      price: rig.price,
-                                    })
-                                  }
-                                  className="px-2.5 py-1.5 rounded border border-white/15 text-xs text-slate-300 hover:text-white cursor-pointer"
-                                >
-                                  + Gift
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <p className="text-xs text-sky-200/80">
+                      Equip whole Fortnite character skins unlocked via the Battle Pass or Item Shop.
+                    </p>
                   </div>
-                </>
-              )}
+                </div>
 
-              {/* TAB 2: ARMOR SHOP */}
-              {tab === 'armor' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {ARMOR_SETS.map((armor) => {
-                    const owned = isUnlocked(armor.id) || armor.price === 0;
-                    const equipped = profile.loadout.armorId === armor.id;
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  {SKIN_CATALOG.map((skin) => {
+                    const owned = unlockedSet.has(skin.id);
+                    const equipped = profile.loadout.skinId === skin.id;
+                    const rarityColor = RARITY_COLORS[skin.rarity].hex;
                     return (
                       <div
-                        key={armor.id}
-                        className={`rounded-xl border p-4 ${
+                        key={skin.id}
+                        className={`rounded-xl border-2 p-3.5 flex flex-col justify-between transition-all ${
                           equipped
-                            ? 'border-amber-500 bg-amber-500/10'
-                            : 'border-white/10 bg-[#0B0D11]'
+                            ? 'border-[#FACC15] bg-[#132F7A]'
+                            : owned
+                            ? 'border-sky-400/35 bg-[#09183F] hover:border-sky-300'
+                            : 'border-sky-400/15 bg-[#061029]/90 opacity-80'
                         }`}
                       >
-                        <div className="flex items-center justify-between">
-                          <h3 className="font-display text-xl font-bold text-white">{armor.name}</h3>
-                          <span className="font-mono-tabular text-xs font-bold text-emerald-400">
-                            +{armor.bonusHp} HP
-                          </span>
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className="rounded px-2 py-0.5 text-[10px] font-bold uppercase"
+                              style={{
+                                backgroundColor: `${rarityColor}22`,
+                                color: rarityColor,
+                                border: `1px solid ${rarityColor}66`,
+                              }}
+                            >
+                              {skin.rarity}
+                            </span>
+                            <FighterAvatar
+                              loadout={{ ...profile.loadout, skinId: skin.id }}
+                              size={36}
+                            />
+                          </div>
+                          <div className="mt-2 font-display text-xl font-black italic uppercase text-white">
+                            {skin.name}
+                          </div>
+                          <p className="text-[11px] text-sky-200/80 mt-0.5 leading-snug">
+                            {skin.desc}
+                          </p>
                         </div>
-                        <p className="text-xs text-slate-400 mt-1">{armor.desc}</p>
-                        <div className="mt-3 flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            disabled={!owned && profile.safeCreds < armor.price}
-                            onClick={() =>
-                              buyOrEquipCredItem(armor.id, armor.price, (prev) => ({
-                                ...prev,
-                                loadout: { ...prev.loadout, armorId: armor.id },
-                              }))
-                            }
-                            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                              equipped
-                                ? 'bg-amber-500 text-[#0B0D11]'
-                                : owned || profile.safeCreds >= armor.price
-                                ? 'bg-[#1A202C] hover:bg-amber-500 hover:text-[#0B0D11] text-white'
-                                : 'bg-[#141821] text-slate-600 cursor-not-allowed'
-                            }`}
-                          >
-                            {equipped ? 'Equipped' : owned ? 'Equip' : `Buy ${armor.price} Creds`}
-                          </button>
-                          {armor.price > 0 && (
+
+                        <div className="mt-3 pt-2.5 border-t border-sky-400/15">
+                          {owned ? (
                             <button
                               type="button"
-                              onClick={() =>
-                                addToGiftCart({
-                                  itemId: armor.id,
-                                  name: armor.name,
-                                  category: 'armor',
-                                  price: armor.price,
-                                })
-                              }
-                              className="px-2.5 py-1.5 rounded-lg border border-white/15 text-xs text-slate-300 hover:text-white cursor-pointer"
+                              onClick={() => onEquipSkin(skin.id)}
+                              className={`w-full rounded-lg py-1.5 font-display text-base font-extrabold uppercase cursor-pointer flex items-center justify-center gap-1.5 ${
+                                equipped
+                                  ? 'bg-[#FACC15] text-[#09132B]'
+                                  : 'bg-[#1D4ED8] hover:bg-sky-500 text-white'
+                              }`}
                             >
-                              + Gift
+                              {equipped && <Check className="w-4 h-4" />}
+                              {equipped ? 'Equipped' : 'Equip'}
                             </button>
+                          ) : skin.vbucksPrice > 0 ? (
+                            <button
+                              type="button"
+                              disabled={profile.vbucks < skin.vbucksPrice}
+                              onClick={() => onBuyItem(skin.id, skin.vbucksPrice)}
+                              className={`w-full rounded-lg py-1.5 font-mono-tabular text-xs font-bold uppercase cursor-pointer ${
+                                profile.vbucks >= skin.vbucksPrice
+                                  ? 'bg-[#38BDF8] hover:bg-[#FACC15] text-[#09132B]'
+                                  : 'bg-[#0D2154] text-sky-400/50 cursor-not-allowed'
+                              }`}
+                            >
+                              Buy · {skin.vbucksPrice.toLocaleString()} V-Bucks
+                            </button>
+                          ) : (
+                            <div className="w-full rounded-lg py-1.5 text-center bg-[#061029] text-sky-300/75 text-[11px] font-mono-tabular flex items-center justify-center gap-1">
+                              <Lock className="w-3.5 h-3.5" />
+                              Battle Pass Tier {skin.passTier ?? 1}
+                            </div>
                           )}
                         </div>
                       </div>
                     );
                   })}
                 </div>
-              )}
+              </div>
+            )}
 
-              {/* TAB 3: APPEARANCE & GEAR */}
-              {tab === 'appearance' && (
-                <div className="space-y-6">
-                  {/* Colors + Custom Color Spectrum */}
-                  <div className="rounded-xl border border-white/10 bg-[#0B0D11] p-4 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="font-display text-xl font-bold text-white">Chassis &amp; Energy Core Colors</h3>
-                      {!profile.customSpectrumUnlocked ? (
-                        <button
-                          type="button"
-                          disabled={profile.safeCreds < 1200}
-                          onClick={() => {
-                            if (profile.safeCreds < 1200) return;
-                            onUpdateProfile((prev) => ({
-                              ...prev,
-                              safeCreds: prev.safeCreds - 1200,
-                              customSpectrumUnlocked: true,
-                            }));
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs font-bold cursor-pointer disabled:opacity-40"
+            {tab === 'gear' && (
+              <div className="space-y-6">
+                {/* Pickaxes */}
+                <div>
+                  <h3 className="font-display text-2xl font-black italic uppercase text-white mb-2.5">
+                    Harvesting Tools (Pickaxes)
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                    {PICKAXES.map((px) => {
+                      const owned = unlockedSet.has(px.id);
+                      const equipped = profile.loadout.pickaxeId === px.id;
+                      return (
+                        <div
+                          key={px.id}
+                          className={`rounded-xl border-2 p-3.5 flex flex-col justify-between ${
+                            equipped
+                              ? 'border-[#FACC15] bg-[#132F7A]'
+                              : 'border-sky-400/30 bg-[#09183F]'
+                          }`}
                         >
-                          Unlock Custom Spectrum (1,200 Creds)
-                        </button>
-                      ) : (
-                        <div className="flex items-center gap-3 text-xs">
-                          <label className="flex items-center gap-1.5 text-slate-300">
-                            Chassis
-                            <input
-                              type="color"
-                              value={profile.loadout.chassisColor}
-                              onChange={(e) =>
-                                onUpdateProfile((prev) => ({
-                                  ...prev,
-                                  loadout: { ...prev.loadout, skinId: 'default', chassisColor: e.target.value },
-                                }))
-                              }
-                              className="w-7 h-7 rounded bg-transparent cursor-pointer"
-                            />
-                          </label>
-                          <label className="flex items-center gap-1.5 text-slate-300">
-                            Core
-                            <input
-                              type="color"
-                              value={profile.loadout.coreColor}
-                              onChange={(e) =>
-                                onUpdateProfile((prev) => ({
-                                  ...prev,
-                                  loadout: { ...prev.loadout, skinId: 'default', coreColor: e.target.value },
-                                }))
-                              }
-                              className="w-7 h-7 rounded bg-transparent cursor-pointer"
-                            />
-                          </label>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <div className="text-xs text-slate-400 mb-1.5">Chassis Presets</div>
-                        <div className="flex flex-wrap gap-2">
-                          {CHASSIS_PRESETS.map((c) => (
-                            <button
-                              key={c.hex}
-                              type="button"
-                              aria-label={c.name}
-                              onClick={() =>
-                                onUpdateProfile((prev) => ({
-                                  ...prev,
-                                  loadout: { ...prev.loadout, skinId: 'default', chassisColor: c.hex },
-                                }))
-                              }
-                              className={`w-7 h-7 rounded-full border-2 cursor-pointer ${
-                                profile.loadout.chassisColor === c.hex ? 'border-white scale-110' : 'border-white/20'
-                              }`}
-                              style={{ backgroundColor: c.hex }}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-xs text-slate-400 mb-1.5">Energy Core Presets</div>
-                        <div className="flex flex-wrap gap-2">
-                          {CORE_PRESETS.map((c) => (
-                            <button
-                              key={c.hex}
-                              type="button"
-                              aria-label={c.name}
-                              onClick={() =>
-                                onUpdateProfile((prev) => ({
-                                  ...prev,
-                                  loadout: { ...prev.loadout, skinId: 'default', coreColor: c.hex },
-                                }))
-                              }
-                              className={`w-7 h-7 rounded-full border-2 cursor-pointer ${
-                                profile.loadout.coreColor === c.hex ? 'border-white scale-110' : 'border-white/20'
-                              }`}
-                              style={{ backgroundColor: c.hex }}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Headgear, Back Gear, Combat Auras */}
-                  {(['headgear', 'backgear', 'aura'] as const).map((cat) => {
-                    const list = CRED_COSMETICS.filter((c) => c.category === cat);
-                    const field =
-                      cat === 'headgear'
-                        ? 'headgearId'
-                        : cat === 'backgear'
-                        ? 'backGearId'
-                        : 'auraId';
-                    return (
-                      <div key={cat}>
-                        <h3 className="font-display text-lg font-bold text-white uppercase mb-2">
-                          {cat === 'headgear' ? 'Headgear (6)' : cat === 'backgear' ? 'Back Gear (5)' : 'Combat Auras (4)'}
-                        </h3>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                          {list.map((item) => {
-                            const owned = isUnlocked(item.id) || item.price === 0;
-                            const equipped = profile.loadout[field] === item.id;
-                            return (
-                              <div
-                                key={item.id}
-                                className={`rounded-lg border p-3 ${
-                                  equipped ? 'border-amber-500 bg-amber-500/10' : 'border-white/10 bg-[#0B0D11]'
-                                }`}
-                              >
-                                <div className="font-semibold text-sm text-white">{item.name}</div>
-                                <div className="text-xs text-slate-400 mt-0.5">{item.desc}</div>
-                                <div className="mt-2.5 flex items-center justify-between gap-1.5">
-                                  <button
-                                    type="button"
-                                    disabled={!owned && profile.safeCreds < item.price}
-                                    onClick={() =>
-                                      buyOrEquipCredItem(item.id, item.price, (prev) => ({
-                                        ...prev,
-                                        loadout: { ...prev.loadout, [field]: item.id },
-                                      }))
-                                    }
-                                    className={`px-2.5 py-1 rounded text-xs font-bold cursor-pointer ${
-                                      equipped
-                                        ? 'bg-amber-500 text-[#0B0D11]'
-                                        : owned || profile.safeCreds >= item.price
-                                        ? 'bg-[#1A202C] text-white hover:bg-amber-500 hover:text-[#0B0D11]'
-                                        : 'bg-[#141821] text-slate-600 cursor-not-allowed'
-                                    }`}
-                                  >
-                                    {equipped ? 'Equipped' : owned ? 'Equip' : `${item.price} C`}
-                                  </button>
-                                  {item.price > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        addToGiftCart({
-                                          itemId: item.id,
-                                          name: item.name,
-                                          category: cat,
-                                          price: item.price,
-                                        })
-                                      }
-                                      className="px-2 py-1 rounded border border-white/15 text-[11px] text-slate-300 hover:text-white cursor-pointer"
-                                    >
-                                      + Gift
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {/* 6 Premade Signature Character Skins + Custom Skin Studio */}
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                      <h3 className="font-display text-xl font-bold text-white">
-                        Signature Character Skins &amp; Custom Skin Studio
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!profile.customSkinUnlocked) {
-                            if (profile.safeCreds < 55000) return;
-                            onUpdateProfile((prev) => ({
-                              ...prev,
-                              safeCreds: prev.safeCreds - 55000,
-                              customSkinUnlocked: true,
-                              loadout: { ...prev.loadout, skinId: 'custom_studio' },
-                            }));
-                          }
-                          setSkinStudioOpen(true);
-                        }}
-                        disabled={!profile.customSkinUnlocked && profile.safeCreds < 55000}
-                        className="px-3.5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#0B0D11] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
-                      >
-                        <Palette className="w-4 h-4" />
-                        {profile.customSkinUnlocked ? 'Open Custom Skin Studio' : 'Unlock Custom Skin Studio (55,000 Creds)'}
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                      {PREMADE_SKINS.map((sk) => {
-                        const owned = isUnlocked(sk.id);
-                        const equipped = profile.loadout.skinId === sk.id;
-                        return (
-                          <div
-                            key={sk.id}
-                            className={`rounded-lg border p-3 ${
-                              equipped ? 'border-amber-500 bg-amber-500/10' : 'border-white/10 bg-[#0B0D11]'
-                            }`}
-                          >
+                          <div>
                             <div className="flex items-center justify-between">
-                              <span className="font-display text-lg font-bold text-white">{sk.name}</span>
-                              <span className="flex items-center gap-1">
-                                <span className="w-3 h-3 rounded-full" style={{ backgroundColor: sk.primary }} />
-                                <span className="w-3 h-3 rounded-full" style={{ backgroundColor: sk.secondary }} />
+                              <span className="text-[10px] font-bold uppercase text-sky-300">
+                                {px.rarity}
                               </span>
+                              <span
+                                className="h-3.5 w-3.5 rounded-full border border-white/40"
+                                style={{ backgroundColor: px.accentColor }}
+                              />
                             </div>
-                            <p className="text-xs text-slate-400 mt-1">{sk.desc}</p>
-                            <div className="mt-2.5 flex items-center justify-between gap-2">
+                            <div className="mt-1.5 font-display text-xl font-black italic uppercase text-white">
+                              {px.name}
+                            </div>
+                            <p className="text-[11px] text-sky-200/80 mt-0.5">{px.desc}</p>
+                          </div>
+                          <div className="mt-3">
+                            {owned ? (
                               <button
                                 type="button"
-                                disabled={!owned && profile.safeCreds < sk.price}
-                                onClick={() =>
-                                  buyOrEquipCredItem(sk.id, sk.price, (prev) => ({
-                                    ...prev,
-                                    loadout: { ...prev.loadout, skinId: sk.id },
-                                  }))
-                                }
-                                className={`px-2.5 py-1 rounded text-xs font-bold cursor-pointer ${
+                                onClick={() => {
+                                  setPreviewPose('pickaxe');
+                                  onEquipPickaxe(px.id);
+                                }}
+                                className={`w-full rounded-lg py-1.5 font-display text-base font-extrabold uppercase cursor-pointer ${
                                   equipped
-                                    ? 'bg-amber-500 text-[#0B0D11]'
-                                    : owned || profile.safeCreds >= sk.price
-                                    ? 'bg-[#1A202C] text-white'
-                                    : 'bg-[#141821] text-slate-600 cursor-not-allowed'
+                                    ? 'bg-[#FACC15] text-[#09132B]'
+                                    : 'bg-[#1D4ED8] hover:bg-sky-500 text-white'
                                 }`}
                               >
-                                {equipped ? 'Equipped' : owned ? 'Equip' : `${sk.price.toLocaleString()} C`}
+                                {equipped ? 'Equipped' : 'Equip'}
                               </button>
+                            ) : px.vbucksPrice > 0 ? (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  addToGiftCart({
-                                    itemId: sk.id,
-                                    name: sk.name,
-                                    category: 'skin',
-                                    price: sk.price,
-                                  })
-                                }
-                                className="px-2 py-1 rounded border border-white/15 text-[11px] text-slate-300 hover:text-white cursor-pointer"
+                                disabled={profile.vbucks < px.vbucksPrice}
+                                onClick={() => onBuyItem(px.id, px.vbucksPrice)}
+                                className={`w-full rounded-lg py-1.5 font-mono-tabular text-xs font-bold uppercase cursor-pointer ${
+                                  profile.vbucks >= px.vbucksPrice
+                                    ? 'bg-[#38BDF8] hover:bg-[#FACC15] text-[#09132B]'
+                                    : 'bg-[#0D2154] text-sky-400/50 cursor-not-allowed'
+                                }`}
                               >
-                                + Gift
+                                Buy · {px.vbucksPrice} V-Bucks
                               </button>
-                            </div>
+                            ) : (
+                              <div className="w-full rounded-lg py-1.5 text-center bg-[#061029] text-sky-300/75 text-[11px] font-mono-tabular">
+                                Battle Pass Reward
+                              </div>
+                            )}
                           </div>
-                        );
-                      })}
-                    </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-              )}
 
-              {/* TAB 4: EMERALD VAULT */}
-              {tab === 'vault' && (
-                <div className="space-y-6">
-                  {/* 7 Active Tactical Relics */}
-                  <div>
-                    <h3 className="font-display text-xl font-bold text-emerald-400 mb-2">
-                      Active Tactical Relics (Activate with [E] Once Per Match)
-                    </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {TACTICAL_RELICS.map((rel) => {
-                        const owned = isUnlocked(rel.id);
-                        const equipped = profile.loadout.relicId === rel.id;
-                        return (
-                          <div
-                            key={rel.id}
-                            className={`rounded-lg border p-3.5 ${
-                              equipped ? 'border-emerald-500 bg-emerald-500/15' : 'border-white/10 bg-[#0B0D11]'
-                            }`}
-                          >
+                {/* Gliders */}
+                <div>
+                  <h3 className="font-display text-2xl font-black italic uppercase text-white mb-2.5">
+                    Gliders
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                    {GLIDERS.map((gl) => {
+                      const owned = unlockedSet.has(gl.id);
+                      const equipped = profile.loadout.gliderId === gl.id;
+                      return (
+                        <div
+                          key={gl.id}
+                          className={`rounded-xl border-2 p-3.5 flex flex-col justify-between ${
+                            equipped
+                              ? 'border-[#FACC15] bg-[#132F7A]'
+                              : 'border-sky-400/30 bg-[#09183F]'
+                          }`}
+                        >
+                          <div>
                             <div className="flex items-center justify-between">
-                              <span className="font-display text-lg font-bold text-white">{rel.name}</span>
-                              <span className="text-xs font-mono-tabular text-emerald-400">
-                                {owned ? (equipped ? 'EQUIPPED' : 'OWNED') : `${rel.emeraldCost} ◈`}
+                              <span className="text-[10px] font-bold uppercase text-sky-300">
+                                {gl.rarity}
                               </span>
+                              <span
+                                className="h-3.5 w-3.5 rounded-full border border-white/40"
+                                style={{ backgroundColor: gl.wingColor }}
+                              />
                             </div>
-                            <p className="text-xs text-slate-400 mt-1">{rel.summary}</p>
+                            <div className="mt-1.5 font-display text-xl font-black italic uppercase text-white">
+                              {gl.name}
+                            </div>
+                            <p className="text-[11px] text-sky-200/80 mt-0.5">{gl.desc}</p>
+                          </div>
+                          <div className="mt-3">
+                            {owned ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPreviewPose('glider');
+                                  onEquipGlider(gl.id);
+                                }}
+                                className={`w-full rounded-lg py-1.5 font-display text-base font-extrabold uppercase cursor-pointer ${
+                                  equipped
+                                    ? 'bg-[#FACC15] text-[#09132B]'
+                                    : 'bg-[#1D4ED8] hover:bg-sky-500 text-white'
+                                }`}
+                              >
+                                {equipped ? 'Equipped' : 'Equip'}
+                              </button>
+                            ) : gl.vbucksPrice > 0 ? (
+                              <button
+                                type="button"
+                                disabled={profile.vbucks < gl.vbucksPrice}
+                                onClick={() => onBuyItem(gl.id, gl.vbucksPrice)}
+                                className={`w-full rounded-lg py-1.5 font-mono-tabular text-xs font-bold uppercase cursor-pointer ${
+                                  profile.vbucks >= gl.vbucksPrice
+                                    ? 'bg-[#38BDF8] hover:bg-[#FACC15] text-[#09132B]'
+                                    : 'bg-[#0D2154] text-sky-400/50 cursor-not-allowed'
+                                }`}
+                              >
+                                Buy · {gl.vbucksPrice} V-Bucks
+                              </button>
+                            ) : (
+                              <div className="w-full rounded-lg py-1.5 text-center bg-[#061029] text-sky-300/75 text-[11px] font-mono-tabular">
+                                Battle Pass Reward
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === 'extras' && (
+              <div className="space-y-6">
+                {/* Back Bling & Contrails */}
+                <div>
+                  <h3 className="font-display text-2xl font-black italic uppercase text-white mb-2.5">
+                    Back Bling &amp; Contrails
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                    {LOCKER_EXTRAS.map((extra) => {
+                      const owned = unlockedSet.has(extra.id);
+                      const equipped =
+                        extra.category === 'backgear'
+                          ? profile.loadout.backGearId === extra.id
+                          : profile.loadout.auraId === extra.id;
+                      return (
+                        <div
+                          key={extra.id}
+                          className={`rounded-xl border-2 p-3.5 flex flex-col justify-between ${
+                            equipped
+                              ? 'border-[#FACC15] bg-[#132F7A]'
+                              : 'border-sky-400/30 bg-[#09183F]'
+                          }`}
+                        >
+                          <div>
+                            <span className="text-[10px] font-mono-tabular uppercase text-sky-300">
+                              {extra.category === 'backgear' ? 'Back Bling' : 'Contrail'} · {extra.rarity}
+                            </span>
+                            <div className="mt-1 font-display text-xl font-black italic uppercase text-white">
+                              {extra.name}
+                            </div>
+                            <p className="text-[11px] text-sky-200/80 mt-0.5">{extra.desc}</p>
+                          </div>
+                          <div className="mt-3">
+                            {owned ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  extra.category === 'backgear'
+                                    ? onEquipBackGear(extra.id)
+                                    : onEquipAura(extra.id)
+                                }
+                                className={`w-full rounded-lg py-1.5 font-display text-base font-extrabold uppercase cursor-pointer ${
+                                  equipped
+                                    ? 'bg-[#FACC15] text-[#09132B]'
+                                    : 'bg-[#1D4ED8] hover:bg-sky-500 text-white'
+                                }`}
+                              >
+                                {equipped ? 'Equipped' : 'Equip'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={profile.vbucks < extra.vbucksPrice}
+                                onClick={() => onBuyItem(extra.id, extra.vbucksPrice)}
+                                className={`w-full rounded-lg py-1.5 font-mono-tabular text-xs font-bold uppercase cursor-pointer ${
+                                  profile.vbucks >= extra.vbucksPrice
+                                    ? 'bg-[#38BDF8] hover:bg-[#FACC15] text-[#09132B]'
+                                    : 'bg-[#0D2154] text-sky-400/50 cursor-not-allowed'
+                                }`}
+                              >
+                                Buy · {extra.vbucksPrice} V-Bucks
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Emotes */}
+                <div>
+                  <h3 className="font-display text-2xl font-black italic uppercase text-white mb-2.5">
+                    Lobby &amp; Victory Emotes
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {EMOTES.map((em) => {
+                      const owned = unlockedSet.has(em.id);
+                      const equipped = profile.loadout.emoteId === em.id;
+                      return (
+                        <div
+                          key={em.id}
+                          className={`rounded-xl border-2 p-3.5 flex items-center justify-between gap-3 ${
+                            equipped
+                              ? 'border-[#FACC15] bg-[#132F7A]'
+                              : 'border-sky-400/30 bg-[#09183F]'
+                          }`}
+                        >
+                          <div>
+                            <div className="font-display text-xl font-black italic uppercase text-white">
+                              {em.name}
+                            </div>
+                            <p className="text-[11px] text-sky-200/80">{em.desc}</p>
+                          </div>
+                          {owned ? (
                             <button
                               type="button"
-                              disabled={!owned && profile.emeralds < rel.emeraldCost}
-                              onClick={() =>
-                                buyOrEquipEmeraldItem(rel.id, rel.emeraldCost, (prev) => ({
-                                  ...prev,
-                                  loadout: { ...prev.loadout, relicId: rel.id },
-                                }))
-                              }
-                              className={`mt-2.5 px-3 py-1.5 rounded text-xs font-bold cursor-pointer ${
+                              onClick={() => {
+                                setPreviewPose('emote');
+                                onEquipEmote(em.id);
+                              }}
+                              className={`rounded-lg px-3.5 py-1.5 font-display text-base font-extrabold uppercase cursor-pointer shrink-0 ${
                                 equipped
-                                  ? 'bg-emerald-500 text-[#0B0D11]'
-                                  : owned || profile.emeralds >= rel.emeraldCost
-                                  ? 'bg-[#1A202C] hover:bg-emerald-500 hover:text-[#0B0D11] text-white'
-                                  : 'bg-[#141821] text-slate-600 cursor-not-allowed'
+                                  ? 'bg-[#FACC15] text-[#09132B]'
+                                  : 'bg-[#1D4ED8] hover:bg-sky-500 text-white'
                               }`}
                             >
-                              {equipped ? 'Active Relic' : owned ? 'Equip Relic' : `Unlock ${rel.emeraldCost} ◈`}
+                              {equipped ? 'Equipped' : 'Equip'}
                             </button>
-                          </div>
-                        );
-                      })}
-                    </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={profile.vbucks < em.vbucksPrice}
+                              onClick={() => onBuyItem(em.id, em.vbucksPrice)}
+                              className={`rounded-lg px-3.5 py-1.5 font-mono-tabular text-xs font-bold uppercase cursor-pointer shrink-0 ${
+                                profile.vbucks >= em.vbucksPrice
+                                  ? 'bg-[#38BDF8] hover:bg-[#FACC15] text-[#09132B]'
+                                  : 'bg-[#0D2154] text-sky-400/50 cursor-not-allowed'
+                              }`}
+                            >
+                              {em.vbucksPrice} V-Bucks
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === 'shop' && (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-2xl font-black italic uppercase text-white flex items-center gap-2">
+                      <ShoppingBag className="w-5 h-5 text-[#FACC15]" />
+                      Item Shop · Featured Cosmetics
+                    </h3>
+                    <p className="text-xs text-sky-200/85">
+                      Purchase Outfits, Pickaxes, Gliders, Back Bling, or Emotes—or Gift items to a Squad Friend. Weapons are looted only on the Island!
+                    </p>
+                  </div>
+                </div>
+
+                {/* Squad Gift Cart Bar */}
+                <div className="rounded-xl border border-sky-400/35 bg-[#061029] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <Gift className="w-5 h-5 text-[#FACC15]" />
+                    <span className="text-xs font-semibold text-sky-100">Gift Recipient:</span>
+                    <select
+                      value={giftFriendId}
+                      onChange={(e) => setGiftFriendId(e.target.value)}
+                      className="rounded-lg border border-sky-400/30 bg-[#0D2154] px-2.5 py-1 text-xs text-white"
+                    >
+                      {profile.friends.length === 0 ? (
+                        <option value="">No Squad Friends Added</option>
+                      ) : (
+                        profile.friends.map((fr) => (
+                          <option key={fr.playerId} value={fr.playerId}>
+                            {fr.callsign} ({fr.friendCode})
+                          </option>
+                        ))
+                      )}
+                    </select>
                   </div>
 
-                  {/* Emerald Cosmetics Categories */}
-                  {(
-                    [
-                      { cat: 'armor_skin', field: 'armorSkinId', title: 'Spray-Painted Armor Skins (10)' },
-                      { cat: 'hair', field: 'hairId', title: 'Hair Styles (9)' },
-                      { cat: 'face_accessory', field: 'faceAccessoryId', title: 'Face Accessories (9)' },
-                      { cat: 'pet', field: 'petId', title: 'Floating Orbital Pets (9)' },
-                      { cat: 'emerald_backgear', field: 'emeraldBackGearId', title: 'Emerald Back Gear (8)' },
-                      { cat: 'weapon_trail', field: 'weaponTrailId', title: 'Weapon FX Trails (7)' },
-                    ] as const
-                  ).map((section) => {
-                    const list = EMERALD_VAULT_ITEMS.filter((i) => i.category === section.cat);
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono-tabular text-xs text-sky-200">
+                      Cart: {giftCart.length} ({giftTotal} V-Bucks)
+                    </span>
+                    {giftCart.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setGiftCart([])}
+                          className="rounded-lg border border-sky-400/30 p-1.5 text-sky-200 hover:text-white cursor-pointer"
+                          title="Clear Gift Cart"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={sendingGift || !giftFriendId || profile.vbucks < giftTotal}
+                          onClick={handleDispatchGift}
+                          className="rounded-lg bg-[#FACC15] hover:bg-[#FDE047] text-[#09132B] px-3 py-1.5 font-display text-sm font-black uppercase cursor-pointer disabled:opacity-50"
+                        >
+                          {sendingGift ? 'Sending...' : 'Send Gift'}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {giftStatus && (
+                  <div className="rounded-lg border border-[#FACC15]/40 bg-[#FACC15]/10 px-3 py-2 text-xs text-[#FACC15] font-semibold">
+                    {giftStatus}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  {shopEntries.map((entry) => {
+                    const owned = unlockedSet.has(entry.id);
+                    const rarityColor = RARITY_COLORS[entry.rarity].hex;
+                    const inCart = giftCart.some((g) => g.itemId === entry.id);
                     return (
-                      <div key={section.cat}>
-                        <h3 className="font-display text-lg font-bold text-white mb-2">{section.title}</h3>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          {list.map((item) => {
-                            const owned = isUnlocked(item.id) || item.price === 0;
-                            const equipped = profile.loadout[section.field] === item.id;
-                            return (
-                              <div
-                                key={item.id}
-                                className={`rounded-lg border p-2.5 ${
-                                  equipped ? 'border-emerald-500 bg-emerald-500/15' : 'border-white/10 bg-[#0B0D11]'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="text-sm font-semibold text-white truncate">{item.name}</span>
-                                  {item.color && (
-                                    <span
-                                      className="w-3 h-3 rounded-full shrink-0 border border-white/20"
-                                      style={{ backgroundColor: item.color }}
-                                    />
-                                  )}
-                                </div>
-                                <div className="text-[11px] text-slate-400 mt-0.5 truncate">{item.desc}</div>
-                                <button
-                                  type="button"
-                                  disabled={!owned && profile.emeralds < item.price}
-                                  onClick={() =>
-                                    buyOrEquipEmeraldItem(item.id, item.price, (prev) => ({
-                                      ...prev,
-                                      loadout: { ...prev.loadout, [section.field]: item.id },
-                                    }))
-                                  }
-                                  className={`mt-2 w-full py-1 rounded text-xs font-bold cursor-pointer ${
-                                    equipped
-                                      ? 'bg-emerald-500 text-[#0B0D11]'
-                                      : owned || profile.emeralds >= item.price
-                                      ? 'bg-[#1A202C] hover:bg-emerald-500 hover:text-[#0B0D11] text-white'
-                                      : 'bg-[#141821] text-slate-600 cursor-not-allowed'
-                                  }`}
-                                >
-                                  {equipped ? 'Equipped' : owned ? 'Equip' : `${item.price} ◈`}
-                                </button>
-                              </div>
-                            );
-                          })}
+                      <div
+                        key={entry.id}
+                        className="rounded-xl border border-sky-400/30 bg-[#09183F] p-3.5 flex flex-col justify-between"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className="rounded px-2 py-0.5 text-[10px] font-bold uppercase"
+                              style={{
+                                backgroundColor: `${rarityColor}22`,
+                                color: rarityColor,
+                                border: `1px solid ${rarityColor}66`,
+                              }}
+                            >
+                              {entry.category}
+                            </span>
+                            <Sparkles className="w-4 h-4" style={{ color: entry.accent }} />
+                          </div>
+                          <div className="mt-2 font-display text-xl font-black italic uppercase text-white">
+                            {entry.name}
+                          </div>
+                          <p className="text-[11px] text-sky-200/80 mt-0.5 leading-snug">
+                            {entry.desc}
+                          </p>
+                        </div>
+
+                        <div className="mt-3 pt-2.5 border-t border-sky-400/15 flex gap-2">
+                          {owned ? (
+                            <div className="flex-1 rounded-lg bg-emerald-400/15 border border-emerald-400/40 py-1.5 text-center font-mono-tabular text-xs font-bold text-emerald-300">
+                              Owned
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={profile.vbucks < entry.price}
+                              onClick={() => onBuyItem(entry.id, entry.price)}
+                              className={`flex-1 rounded-lg py-1.5 font-mono-tabular text-xs font-bold uppercase cursor-pointer ${
+                                profile.vbucks >= entry.price
+                                  ? 'bg-[#38BDF8] hover:bg-[#FACC15] text-[#09132B]'
+                                  : 'bg-[#0D2154] text-sky-400/50 cursor-not-allowed'
+                              }`}
+                            >
+                              {entry.price.toLocaleString()} V
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={inCart}
+                            onClick={() => addToGiftCart(entry)}
+                            className="rounded-lg border border-sky-400/35 bg-[#0D2154] hover:border-[#FACC15] px-2.5 py-1.5 text-xs font-bold text-sky-100 cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                            title="Add to Squad Gift Cart"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Gift
+                          </button>
                         </div>
                       </div>
                     );
                   })}
-                </div>
-              )}
-            </div>
-
-            {/* Multi-Item Gift Cart Footer */}
-            {giftCart.length > 0 && (
-              <div className="border-t border-amber-500/35 bg-[#0E1118] px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs">
-                  <Gift className="w-4 h-4 text-amber-400" />
-                  <span className="text-white font-semibold">
-                    Gift Cart: {giftCart.length} item(s)
-                  </span>
-                  <span className="font-mono-tabular text-amber-400 font-bold">
-                    Total: {giftTotal.toLocaleString()} Creds
-                  </span>
-                  {giftStatus && <span className="text-emerald-400 ml-2">{giftStatus}</span>}
-                </div>
-                <div className="flex items-center gap-2">
-                  <select
-                    aria-label="Select Gift Recipient"
-                    value={giftTargetId}
-                    onChange={(e) => setGiftTargetId(e.target.value)}
-                    className="rounded-lg border border-white/15 bg-[#0B0D11] px-2.5 py-1.5 text-xs text-white"
-                  >
-                    <option value="">Select Friend...</option>
-                    {profile.friends.map((f) => (
-                      <option key={f.playerId} value={f.playerId}>
-                        {f.callsign} ({f.friendCode})
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => setGiftCart([])}
-                    className="px-2.5 py-1.5 rounded-lg border border-white/10 text-xs text-slate-300 cursor-pointer"
-                  >
-                    Clear
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSendCart}
-                    className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0B0D11] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    Send Gift Bundle
-                  </button>
                 </div>
               </div>
             )}
           </div>
         </div>
       </div>
-
-      {/* Custom Skin Studio Modal */}
-      {skinStudioOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Custom Skin Studio"
-        >
-          <div className="animate-modal-enter w-full max-w-4xl rounded-xl border border-sky-500/40 bg-[#12161F] p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-sky-400" />
-                <h3 className="font-display text-2xl font-bold text-white">CUSTOM SKIN STUDIO</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSkinStudioOpen(false)}
-                className="p-1.5 rounded border border-white/15 text-slate-300 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 grid grid-cols-1 md:grid-cols-12 gap-5">
-              <div className="md:col-span-5 space-y-2">
-                <FighterPreview3D
-                  loadout={{ ...profile.loadout, skinId: 'custom_studio' }}
-                  view={previewView}
-                  pose="idle"
-                  height={260}
-                />
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(['front', 'back', 'side'] as const).map((v) => (
-                    <button
-                      key={v}
-                      type="button"
-                      onClick={() => setPreviewView(v)}
-                      className={`py-1 rounded text-xs font-bold capitalize cursor-pointer ${
-                        previewView === v ? 'bg-sky-400 text-[#0B0D11]' : 'bg-[#0B0D11] text-slate-300'
-                      }`}
-                    >
-                      {v}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="md:col-span-7 grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <label className="block text-slate-400 mb-1">Front Pattern</label>
-                  <select
-                    value={profile.loadout.customSkin.frontPattern}
-                    onChange={(e) =>
-                      updateCustomSkin({ frontPattern: e.target.value as CustomSkinConfig['frontPattern'] })
-                    }
-                    className="w-full rounded border border-white/15 bg-[#0B0D11] px-2.5 py-2 text-white"
-                  >
-                    <option value="chevron">Chevron</option>
-                    <option value="ribbed">Ribbed</option>
-                    <option value="hex">Circuit Hex</option>
-                    <option value="split">Diagonal Split</option>
-                    <option value="reactor">Reactor Veins</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-400 mb-1">Back Motif</label>
-                  <select
-                    value={profile.loadout.customSkin.backMotif}
-                    onChange={(e) =>
-                      updateCustomSkin({ backMotif: e.target.value as CustomSkinConfig['backMotif'] })
-                    }
-                    className="w-full rounded border border-white/15 bg-[#0B0D11] px-2.5 py-2 text-white"
-                  >
-                    <option value="spine">Spinal Actuator</option>
-                    <option value="wings">Aero Crest</option>
-                    <option value="crest">Sovereign Crest</option>
-                    <option value="thruster">Forge Thruster</option>
-                    <option value="halo">Halo Array</option>
-                  </select>
-                </div>
-
-                <label className="flex items-center justify-between rounded border border-white/10 bg-[#0B0D11] p-2.5 text-slate-200">
-                  Front Primary
-                  <input
-                    type="color"
-                    value={profile.loadout.customSkin.frontPrimary}
-                    onChange={(e) => updateCustomSkin({ frontPrimary: e.target.value })}
-                  />
-                </label>
-                <label className="flex items-center justify-between rounded border border-white/10 bg-[#0B0D11] p-2.5 text-slate-200">
-                  Front Secondary
-                  <input
-                    type="color"
-                    value={profile.loadout.customSkin.frontSecondary}
-                    onChange={(e) => updateCustomSkin({ frontSecondary: e.target.value })}
-                  />
-                </label>
-                <label className="flex items-center justify-between rounded border border-white/10 bg-[#0B0D11] p-2.5 text-slate-200">
-                  Head Armor Color
-                  <input
-                    type="color"
-                    value={profile.loadout.customSkin.headColor}
-                    onChange={(e) => updateCustomSkin({ headColor: e.target.value })}
-                  />
-                </label>
-                <label className="flex items-center justify-between rounded border border-white/10 bg-[#0B0D11] p-2.5 text-slate-200">
-                  Eye / Visor Color
-                  <input
-                    type="color"
-                    value={profile.loadout.customSkin.eyeColor}
-                    onChange={(e) => updateCustomSkin({ eyeColor: e.target.value })}
-                  />
-                </label>
-
-                <div className="col-span-2 flex justify-end pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setSkinStudioOpen(false)}
-                    className="px-5 py-2 rounded-lg bg-sky-500 text-[#0B0D11] font-display text-base font-extrabold cursor-pointer"
-                  >
-                    Save &amp; Equip Custom Skin
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

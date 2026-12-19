@@ -1,39 +1,53 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CombatHud, PostMatchOutcome } from './components/CombatHud';
-import { FighterAvatar } from './components/FighterAvatar';
-import { MatchmakingOverlay } from './components/MatchmakingOverlay';
+import { LoadingSplash } from './components/LoadingSplash';
 import { OnboardingModal } from './components/OnboardingModal';
-import { RigWorkshopModal } from './components/RigWorkshopModal';
-import { FriendsModal, PresentRevealModal } from './components/SocialModals';
+import { LockerShopTab, RigWorkshopModal } from './components/RigWorkshopModal';
+import { FriendsModal, SettingsModal } from './components/SocialModals';
 import { SpireMapModal } from './components/SpireMapModal';
-import { TitleScreen } from './components/TitleScreen';
+import { IncomingInvite, OnlinePlayerEntry, TitleScreen } from './components/TitleScreen';
 import { Arena3DEngine, MatchStartConfig, VirtualInputState } from './game/arenaEngine';
 import { soundEngine } from './game/audio';
 import {
-  createInitialProfile,
+  BOT_SKIN_POOL,
   DEFAULT_LOADOUT,
+  GLIDERS,
+  PICKAXES,
   SHADOW_PLAYER_HANDLES,
-  STRATA,
+  createInitialProfile,
+  getMonthlyBattlePassSeason,
 } from './game/catalog';
 import {
-  calculateBossEmeraldReward,
-  calculateDoubleDownMultiplier,
-  calculateSpireRank,
+  appendUniqueChatMessage,
+  calculateLevelFromXp,
   decodeFightMeDna,
+  getBattlePassClaimKey,
+  removeFriendRecord,
+  sanitizeChatText,
+  sanitizeLoadout,
+  sanitizeMatchParticipants,
   updateCombatHeuristics,
 } from './game/rules';
 import {
-  BodyFrame,
+  BattlePassTierDef,
+  ChatChannel,
+  ChatMessage,
   CombatSnapshot,
+  EmoteId,
   FighterLoadout,
   GiftBundle,
   GiftItem,
+  GliderId,
+  LobbyPlayMode,
+  LootPickupMode,
   MatchMode,
   MatchParticipant,
+  PickaxeId,
   PlayerProfile,
+  SkinId,
 } from './game/types';
 
-const STORAGE_KEY = 'iron_spire_profile_v1';
+const STORAGE_KEY = 'fortnite_profile_v1';
 
 function loadOrCreateProfile(): PlayerProfile {
   try {
@@ -41,11 +55,24 @@ function loadOrCreateProfile(): PlayerProfile {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.playerId) {
-        const fallback = createInitialProfile(parsed.playerId, parsed.friendCode || 'IRON-1001');
+        const fallback = createInitialProfile(
+          parsed.playerId,
+          parsed.friendCode || `FN-${Math.floor(1000 + Math.random() * 9000)}`,
+        );
+        const unlocked = Array.from(
+          new Set([
+            ...fallback.unlockedItems,
+            ...(Array.isArray(parsed.unlockedItems) ? parsed.unlockedItems : []),
+          ]),
+        );
         return {
           ...fallback,
           ...parsed,
-          loadout: { ...fallback.loadout, ...(parsed.loadout ?? {}) },
+          unlockedItems: unlocked,
+          claimedPassTiers: Array.isArray(parsed.claimedPassTiers) ? parsed.claimedPassTiers : [],
+          claimedPassKeys: Array.isArray(parsed.claimedPassKeys) ? parsed.claimedPassKeys : [],
+          friends: Array.isArray(parsed.friends) ? parsed.friends : [],
+          loadout: sanitizeLoadout(parsed.loadout),
           heuristics: { ...fallback.heuristics, ...(parsed.heuristics ?? {}) },
         };
       }
@@ -54,135 +81,251 @@ function loadOrCreateProfile(): PlayerProfile {
     // ignore corrupted local storage
   }
   const pid = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-  const code = `IRON-${Math.floor(1000 + Math.random() * 9000)}`;
+  const code = `FN-${Math.floor(1000 + Math.random() * 9000)}`;
   return createInitialProfile(pid, code);
+}
+
+function getTabSessionSuffix(): string {
+  try {
+    const key = 'fortnite_tab_id';
+    let id = sessionStorage.getItem(key);
+    if (!id) {
+      id = Math.random().toString(36).slice(2, 8);
+      sessionStorage.setItem(key, id);
+    }
+    return id;
+  } catch {
+    return Math.random().toString(36).slice(2, 8);
+  }
+}
+
+function pickDistinctHandle(seed: number, excludeCallsign: string): string {
+  const upperSelf = excludeCallsign.trim().toUpperCase();
+  for (let offset = 0; offset < SHADOW_PLAYER_HANDLES.length; offset++) {
+    const candidate = SHADOW_PLAYER_HANDLES[(seed + offset) % SHADOW_PLAYER_HANDLES.length];
+    if (candidate.toUpperCase() !== upperSelf) return candidate;
+  }
+  return `RIVAL_${seed}`;
+}
+
+function buildBotLoadout(seed: number): FighterLoadout {
+  return {
+    ...DEFAULT_LOADOUT,
+    skinId: BOT_SKIN_POOL[seed % BOT_SKIN_POOL.length],
+    pickaxeId: PICKAXES[seed % PICKAXES.length].id,
+    gliderId: GLIDERS[seed % GLIDERS.length].id,
+  };
 }
 
 const INITIAL_SNAPSHOT: CombatSnapshot = {
   phase: 'active',
   countdownValue: 0,
-  timeRemaining: 75,
+  skyPhase: 'ground',
+  altitude: 0,
+  busProgress: 0,
   playerHp: 100,
   playerMaxHp: 100,
+  playerShield: 0,
+  playerMaxShield: 100,
   playerStamina: 100,
-  playerArmorBroken: false,
+  playerSprinting: false,
+  playerSliding: false,
   playerCombo: 0,
-  playerRelicUsed: false,
-  playerRelicActiveLabel: '',
-  rivalName: 'IRONJAW RUSK',
-  rivalRank: 500,
+  buildMode: false,
+  zeroBuildMode: false,
+  reloadMode: false,
+  reloadRebootsActive: false,
+  reloadRebootsRemaining: 0,
+  rebootTimer: 0,
+  activeSlot: 0,
+  hotbar: [
+    { slot: 0, kind: 'pickaxe', name: 'Pickaxe', rarity: 'common' },
+    { slot: 1, kind: 'empty', name: 'Empty', rarity: 'common' },
+    { slot: 2, kind: 'empty', name: 'Empty', rarity: 'common' },
+    { slot: 3, kind: 'empty', name: 'Empty', rarity: 'common' },
+    { slot: 4, kind: 'empty', name: 'Empty', rarity: 'common' },
+    { slot: 5, kind: 'empty', name: 'Empty', rarity: 'common' },
+  ],
+  slot1: {
+    gunId: null,
+    gunName: 'Empty',
+    rarity: 'common',
+    magAmmo: 0,
+    magCapacity: 0,
+    reserveAmmo: 0,
+    reloading: false,
+    reloadProgress: 0,
+  },
+  slot2: {
+    itemId: 'grappler',
+    label: 'Empty',
+    charges: 0,
+    maxCharges: 12,
+    activePulling: false,
+    pullSecondsLeft: 0,
+  },
+  slot3: {
+    activeHeal: 'mini_shield',
+    miniShields: 0,
+    bigShields: 0,
+    bandages: 0,
+    medkits: 0,
+    chugSplashes: 0,
+    healRocks: 0,
+    healing: false,
+    healProgress: 0,
+    healLabel: 'Empty',
+  },
+  materials: { wood: 0, brick: 0, metal: 0 },
+  activeMaterial: 'wood',
+  buildShape: 'wall',
+  lootPickupMode: 'manual',
+  stormPhase: 1,
+  stormPhaseSecondsLeft: 50,
+  laserRadius: 170,
+  laserMaxRadius: 170,
+  laserShrinkRate: 0.55,
+  stormCenterX: 0,
+  stormCenterZ: 0,
+  distanceFromCenter: 0,
+  outsideLaser: false,
+  nearbyInteractPrompt: null,
+  nearbyLootLabel: null,
+  nearbyLootPrompt: null,
+  playerX: 0,
+  playerZ: 0,
+  playerYaw: 0,
+  islandRadius: 185,
+  minimapRivals: [],
+  rivalName: 'TiltedKing',
+  rivalLevel: 12,
   rivalHp: 100,
   rivalMaxHp: 100,
-  rivalArmorBroken: false,
+  rivalShield: 0,
   rivalLoadout: DEFAULT_LOADOUT,
-  aliveCount: 2,
-  totalFighters: 2,
+  rivalDistance: 120,
+  aimLockedTarget: null,
+  opponentTags: [],
+  floatingDamage: [],
+  killFeed: [],
+  aliveCount: 8,
+  totalFighters: 8,
   kills: 0,
+  xpEarned: 0,
+  goldEarned: 0,
+  crownsHeld: 0,
   damageDealt: 0,
-  parriesLanded: 0,
   winnerId: null,
   winnerCallsign: null,
   tutorialStep: 0,
   tutorialPrompt: '',
   tutorialDone: false,
   bannerMessage: null,
+  adsActive: false,
+  thankedBusDriver: false,
+  questsProgress: { chests: 0, harvest: 0, elims: 0 },
 };
-
-function buildShadowLoadout(stratumId: number, seed: number): FighterLoadout {
-  const frames: BodyFrame[] = ['boy', 'girl'];
-  const colors = ['#1D4ED8', '#991B1B', '#047857', '#B45309', '#312E81', '#3B4252'];
-  const cores = ['#F59E0B', '#38BDF8', '#10B981', '#EF4444', '#FACC15'];
-  const armors = [
-    'unplated',
-    'scrapyard_ironclad',
-    'cobalt_ceramic',
-    'valkyrie_titanium',
-    'obsidian_carapace',
-    'apex_sovereign',
-  ] as const;
-  const armorIdx = Math.min(armors.length - 1, Math.floor(stratumId / 9));
-  return {
-    ...DEFAULT_LOADOUT,
-    frame: frames[seed % 2],
-    armorId: armors[armorIdx],
-    chassisColor: colors[seed % colors.length],
-    coreColor: cores[seed % cores.length],
-    headgearId: seed % 3 === 0 ? 'hg_winged' : seed % 3 === 1 ? 'hg_oni_horns' : 'hg_none',
-    backGearId: stratumId > 15 ? 'bg_thrusters' : 'bg_none',
-  };
-}
 
 export default function App() {
   const [profile, setProfile] = useState<PlayerProfile>(() => loadOrCreateProfile());
+  const [showSplash, setShowSplash] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('autostart') !== '1';
+  });
   const [screen, setScreen] = useState<'title' | 'playing'>('title');
-  const [selectedStratumId, setSelectedStratumId] = useState<number>(() =>
-    loadOrCreateProfile().highestUnlockedStratum,
-  );
+  const [lobbyMode, setLobbyMode] = useState<LobbyPlayMode>('battle_royale');
+  const [selectedIslandSeed, setSelectedIslandSeed] = useState<number>(1);
+  const [selectedBotCount, setSelectedBotCount] = useState<number>(7);
   const [activeMode, setActiveMode] = useState<MatchMode>('exhibition');
   const [paused, setPaused] = useState(false);
   const [outcome, setOutcome] = useState<PostMatchOutcome | null>(null);
   const [friendAddedInMatch, setFriendAddedInMatch] = useState(false);
-  const [portalFlashColor, setPortalFlashColor] = useState<string | null>(null);
 
   const [snapshot, setSnapshot] = useState<CombatSnapshot>(INITIAL_SNAPSHOT);
   const [muted, setMuted] = useState(false);
-  const [volume, setVolume] = useState(0.65);
   const [phoneMode, setPhoneMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
   });
+  const [viewport, setViewport] = useState<{ vw: number; vh: number }>(() =>
+    typeof window === 'undefined'
+      ? { vw: 1280, vh: 720 }
+      : { vw: window.innerWidth, vh: window.innerHeight },
+  );
 
   // Modals
-  const [spireOpen, setSpireOpen] = useState(false);
+  const [battlePassOpen, setBattlePassOpen] = useState(false);
   const [workshopOpen, setWorkshopOpen] = useState(false);
+  const [workshopTab, setWorkshopTab] = useState<LockerShopTab>('outfits');
+  const [giftFriendId, setGiftFriendId] = useState<string | null>(null);
   const [friendsOpen, setFriendsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Matchmaking state
-  const [matchmaking, setMatchmaking] = useState<{
-    mode: 'online_quick' | 'online_brawl';
-    stratumId: number;
-    secondsRemaining: number;
-    roster: MatchParticipant[];
-    phaseLabel: string;
-  } | null>(null);
-
-  // Online / Social / Gifts
-  const [onlinePlayers, setOnlinePlayers] = useState<
-    Array<{
-      playerId: string;
-      friendCode: string;
-      callsign: string;
-      spireRank: number;
-      stratum: number;
-      loadout: FighterLoadout;
-      online: boolean;
-      inMatch?: boolean;
-    }>
-  >([]);
-  const [incomingInvite, setIncomingInvite] = useState<{
-    fromPlayerId: string;
-    fromCallsign: string;
-    fromRank: number;
-    stratumId: number;
-    fromLoadout: FighterLoadout;
-  } | null>(null);
+  // Online / Social / Gifts / Chat
+  const [onlinePlayers, setOnlinePlayers] = useState<OnlinePlayerEntry[]>([]);
+  const [onlineConnected, setOnlineConnected] = useState(false);
+  const [incomingInvite, setIncomingInvite] = useState<IncomingInvite | null>(null);
+  const [inviteBanner, setInviteBanner] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
   const [pendingGifts, setPendingGifts] = useState<GiftBundle[]>([]);
-  const [fightMeChallenge, setFightMeChallenge] = useState<ReturnType<typeof decodeFightMeDna>>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<Arena3DEngine | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const tabSuffixRef = useRef<string>(getTabSessionSuffix());
+  const wsPlayerIdRef = useRef<string>('');
+  const activeRoomIdRef = useRef<string | null>(null);
   const profileRef = useRef(profile);
   profileRef.current = profile;
+  wsPlayerIdRef.current = `${profile.playerId}__${tabSuffixRef.current}`;
   const lastMatchConfigRef = useRef<MatchStartConfig | null>(null);
+  const latestQuestsRef = useRef<{ chests: number; harvest: number; elims: number }>({
+    chests: 0,
+    harvest: 0,
+    elims: 0,
+  });
 
-  // Persist profile locally and sync to server
+  // Dismiss loading splash after brief warmup
+  useEffect(() => {
+    if (!showSplash) return;
+    const t = window.setTimeout(() => setShowSplash(false), 950);
+    return () => window.clearTimeout(t);
+  }, [showSplash]);
+
+  // Landscape orientation helper for mobile
+  const forceLandscape = phoneMode && screen === 'playing' && viewport.vh > viewport.vw;
+  useEffect(() => {
+    const onResize = () => {
+      setViewport({ vw: window.innerWidth, vh: window.innerHeight });
+      setPhoneMode(window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768);
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
+
+  useEffect(() => {
+    engineRef.current?.setLandscapeRotated(forceLandscape);
+  }, [forceLandscape]);
+
+  useEffect(() => {
+    if (!inviteBanner) return;
+    const t = window.setTimeout(() => setInviteBanner(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [inviteBanner]);
+
+  // Sync profile locally & to Express server
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
     } catch {
       // ignore quota errors
     }
+    const lvl = calculateLevelFromXp(profile.xp).level;
     fetch('/api/player/sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -190,8 +333,7 @@ export default function App() {
         playerId: profile.playerId,
         friendCode: profile.friendCode,
         callsign: profile.callsign,
-        spireRank: profile.spireRank,
-        stratum: profile.highestUnlockedStratum,
+        accountLevel: lvl,
         loadout: profile.loadout,
         friends: profile.friends.map((f) => f.playerId),
       }),
@@ -203,38 +345,45 @@ export default function App() {
         }
       })
       .catch(() => {});
+
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'auth',
+          playerId: wsPlayerIdRef.current,
+          basePlayerId: profile.playerId,
+          friendCode: profile.friendCode,
+          callsign: profile.callsign,
+          accountLevel: lvl,
+          loadout: profile.loadout,
+        }),
+      );
+    }
   }, [profile]);
 
-  // Sync body dataset state for testability and game shell hygiene
+  // Keep Lobby 3D stage synced with equipped skin/pickaxe/glider
   useEffect(() => {
-    if (screen === 'title') {
-      document.body.dataset.state = 'title';
-    } else if (outcome) {
-      document.body.dataset.state = 'gameover';
-    } else if (paused) {
-      document.body.dataset.state = 'paused';
-    } else {
-      document.body.dataset.state = 'playing';
+    if (screen === 'title' && activeMode === 'exhibition') {
+      engineRef.current?.startExhibition(selectedIslandSeed, profile.loadout);
     }
+  }, [screen, activeMode, selectedIslandSeed, profile.loadout]);
+
+  // Document dataset state for Playwright / accessibility hooks
+  useEffect(() => {
+    if (screen === 'title') document.body.dataset.state = 'title';
+    else if (outcome) document.body.dataset.state = 'gameover';
+    else if (paused) document.body.dataset.state = 'paused';
+    else document.body.dataset.state = 'playing';
   }, [screen, paused, outcome]);
 
-  // Parse ?fightme= URL DNA (preventing self-fighting)
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const dna = params.get('fightme');
-    if (dna) {
-      const decoded = decodeFightMeDna(dna);
-      if (decoded && decoded.playerId !== profileRef.current.playerId) {
-        setFightMeChallenge(decoded);
-      }
-    }
-  }, []);
-
-  // Mount Three.js 3D Arena Engine once
+  // Mount Three.js Arena3DEngine once
   useEffect(() => {
     const mount = canvasMountRef.current;
     if (!mount) return;
     const engine = new Arena3DEngine(mount, (snap) => {
+      if (snap.questsProgress) {
+        latestQuestsRef.current = snap.questsProgress;
+      }
       setSnapshot(snap);
     });
     engineRef.current = engine;
@@ -247,16 +396,20 @@ export default function App() {
   const launchMatch = useCallback(
     (
       mode: MatchMode,
-      stratumId: number,
+      islandSeed: number,
       participants: MatchParticipant[],
-      options?: { initialHpRatio?: number; isServerAuthoritative?: boolean },
+      options?: { isServerAuthoritative?: boolean; quickDrop?: boolean },
     ) => {
       const engine = engineRef.current;
       if (!engine) return;
-      setSpireOpen(false);
+      const sanitized = sanitizeMatchParticipants(participants);
+      if (sanitized.length < 2) return;
+
+      setShowSplash(false);
+      setBattlePassOpen(false);
       setWorkshopOpen(false);
       setFriendsOpen(false);
-      setMatchmaking(null);
+      setSettingsOpen(false);
       setOutcome(null);
       setPaused(false);
       setFriendAddedInMatch(false);
@@ -267,12 +420,12 @@ export default function App() {
         document.activeElement.blur();
       }
 
-      const stratum = STRATA.find((s) => s.id === stratumId) ?? STRATA[0];
       const matchCfg: MatchStartConfig = {
         mode,
-        stratumId,
-        participants,
-        initialHpRatio: options?.initialHpRatio,
+        islandSeed,
+        participants: sanitized,
+        lootPickupMode: profileRef.current.lootPickupMode ?? 'manual',
+        quickDrop: options?.quickDrop,
         isServerAuthoritative: options?.isServerAuthoritative,
         onSendInput: options?.isServerAuthoritative
           ? (input) => {
@@ -281,78 +434,45 @@ export default function App() {
               }
             }
           : undefined,
-        onPortalFlash: (color) => {
-          setPortalFlashColor(color);
-          setTimeout(() => setPortalFlashColor(null), 380);
-        },
         onMatchEnd: (res) => {
+          activeRoomIdRef.current = null;
           if (mode === 'tutorial') {
-            setProfile((prev) => ({ ...prev, tutorialCompleted: true }));
+            setProfile((prev) => ({
+              ...prev,
+              tutorialCompleted: true,
+              xp: (prev.xp ?? 0) + res.xpEarned,
+              goldBars: prev.goldBars + res.goldEarned,
+            }));
             setScreen('title');
-            engine.startExhibition(stratumId, profileRef.current.loadout);
+            setActiveMode('exhibition');
+            engine.startExhibition(islandSeed, profileRef.current.loadout);
             return;
           }
 
-          const p = profileRef.current;
-          const isBoss = mode === 'spire_boss';
-          let credsEarned = 0;
-          let emeraldsEarned = 0;
-
+          const vbucksBonus = res.won ? 100 : 0;
           setProfile((prev) => {
             const nextHeuristics = updateCombatHeuristics(prev.heuristics, {
               ...res.heuristicsSample,
               won: res.won,
-              limbKo: res.limbKo,
+              limbKo: false,
               knockdown: res.knockdown,
               rivalCallsign: res.rivalCallsign,
             });
-
-            if (!res.won) {
-              return {
-                ...prev,
-                pocketCreds: 0,
-                doubleDownStreak: 0,
-                heuristics: nextHeuristics,
-              };
-            }
-
-            if (mode === 'spire_duel' || mode === 'spire_boss') {
-              const mult = calculateDoubleDownMultiplier(prev.doubleDownStreak);
-              credsEarned = Math.round(stratum.baseCreds * mult * (isBoss ? 1.5 : 1));
-              const prevWins = prev.stratumWins[stratumId] ?? 0;
-              const nextWins = { ...prev.stratumWins, [stratumId]: prevWins + 1 };
-
-              let nextCleared = prev.highestClearedStratum;
-              let nextUnlocked = prev.highestUnlockedStratum;
-              let nextBosses = prev.bossesDefeated;
-
-              if (isBoss) {
-                emeraldsEarned = calculateBossEmeraldReward(stratumId);
-                if (!nextBosses.includes(stratumId)) {
-                  nextBosses = [...nextBosses, stratumId];
-                }
-                nextCleared = Math.max(nextCleared, stratumId);
-                nextUnlocked = Math.min(50, Math.max(nextUnlocked, stratumId + 1));
-              }
-
-              return {
-                ...prev,
-                pocketCreds: prev.pocketCreds + credsEarned,
-                emeralds: prev.emeralds + emeraldsEarned,
-                stratumWins: nextWins,
-                highestClearedStratum: nextCleared,
-                highestUnlockedStratum: nextUnlocked,
-                bossesDefeated: nextBosses,
-                spireRank: calculateSpireRank(nextCleared),
-                heuristics: nextHeuristics,
-              };
-            }
-
-            // Online / Friend / Fight Me wins award Safe Creds directly
-            credsEarned = Math.round(stratum.baseCreds * 1.2);
+            const q = latestQuestsRef.current;
+            const prevDaily = prev.dailyProgress ?? { chests: 0, harvest: 0, elims: 0 };
             return {
               ...prev,
-              safeCreds: prev.safeCreds + credsEarned,
+              xp: (prev.xp ?? 0) + res.xpEarned,
+              goldBars: prev.goldBars + res.goldEarned,
+              vbucks: prev.vbucks + vbucksBonus,
+              victoryCrowns: prev.victoryCrowns + res.crownsEarned,
+              wins: prev.wins + (res.won ? 1 : 0),
+              elims: prev.elims + res.killsEarned,
+              dailyProgress: {
+                chests: prevDaily.chests + (q.chests || 0),
+                harvest: prevDaily.harvest + (q.harvest || 0),
+                elims: prevDaily.elims + Math.max(res.killsEarned, q.elims || 0),
+              },
               heuristics: nextHeuristics,
             };
           });
@@ -360,16 +480,16 @@ export default function App() {
           setOutcome({
             won: res.won,
             mode,
-            stratumId,
-            isBossMatch: isBoss,
-            credsEarned,
-            emeraldsEarned,
+            islandSeed,
+            goldEarned: res.goldEarned,
+            xpEarned: res.xpEarned,
+            crownsEarned: res.crownsEarned,
+            killsEarned: res.killsEarned,
             rivalId: res.rivalId,
             rivalCallsign: res.rivalCallsign,
-            rivalRank: res.rivalRank,
+            rivalLevel: res.rivalLevel,
             rivalLoadout: res.rivalLoadout,
             damageDealt: res.damageDealt,
-            parriesLanded: res.parriesLanded,
             hpRatioRemaining: res.hpRatioRemaining,
           });
         },
@@ -381,12 +501,49 @@ export default function App() {
     [],
   );
 
+  // ?fight= DNA URL 1v1 challenge support
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const dna = params.get('fight');
+    if (dna) {
+      const decoded = decodeFightMeDna(dna);
+      if (decoded && decoded.callsign !== profileRef.current.callsign) {
+        const p = profileRef.current;
+        const myLvl = calculateLevelFromXp(p.xp).level;
+        setTimeout(() => {
+          launchMatch('fight_me', 1, [
+            {
+              id: p.playerId,
+              callsign: p.callsign,
+              team: 1,
+              isLocalPlayer: true,
+              accountLevel: myLvl,
+              loadout: p.loadout,
+              spawnIndex: 0,
+            },
+            {
+              id: 'fight_me_rival',
+              callsign: decoded.callsign,
+              team: 2,
+              isLocalPlayer: false,
+              accountLevel: myLvl + 2,
+              loadout: decoded.loadout,
+              heuristics: decoded.heuristics,
+              spawnIndex: 1,
+            },
+          ], { quickDrop: true });
+        }, 250);
+      }
+    }
+  }, [launchMatch]);
+
   // Connect WebSocket /ws
   useEffect(() => {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${proto}//${window.location.host}/ws`;
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
     let closed = false;
 
     const connect = () => {
@@ -395,16 +552,18 @@ export default function App() {
       wsRef.current = ws;
 
       ws.onopen = () => {
+        setOnlineConnected(true);
         const p = profileRef.current;
         ws?.send(
           JSON.stringify({
             type: 'auth',
-            playerId: p.playerId,
+            playerId: wsPlayerIdRef.current,
+            basePlayerId: p.playerId,
             friendCode: p.friendCode,
             callsign: p.callsign,
-            spireRank: p.spireRank,
-            stratum: p.highestUnlockedStratum,
+            accountLevel: calculateLevelFromXp(p.xp).level,
             loadout: p.loadout,
+            friendIds: p.friends.map((f) => f.playerId),
           }),
         );
       };
@@ -418,30 +577,54 @@ export default function App() {
         }
 
         if (msg.type === 'online:list' && Array.isArray(msg.players)) {
-          setOnlinePlayers(msg.players);
+          setOnlinePlayers(msg.players as OnlinePlayerEntry[]);
+        } else if (msg.type === 'invite:sent') {
+          setInviteBanner({
+            tone: 'info',
+            text: `1v1 Invite sent to ${String(msg.toCallsign || 'Friend')}!`,
+          });
+        } else if (msg.type === 'invite:declined') {
+          setInviteBanner({
+            tone: 'error',
+            text: `${String(msg.byCallsign || 'Player')} declined your invite.`,
+          });
+        } else if (msg.type === 'invite:error') {
+          setInviteBanner({
+            tone: 'error',
+            text: String(msg.message || 'Could not send invite.'),
+          });
         } else if (msg.type === 'invite:incoming') {
           setIncomingInvite({
             fromPlayerId: String(msg.fromPlayerId),
             fromCallsign: String(msg.fromCallsign),
-            fromRank: Number(msg.fromRank) || 250,
-            stratumId: Number(msg.stratumId) || 1,
-            fromLoadout: (msg.fromLoadout as FighterLoadout) ?? DEFAULT_LOADOUT,
+            fromLevel: Number(msg.fromLevel) || 1,
+            fromLoadout: sanitizeLoadout(msg.fromLoadout as Partial<FighterLoadout>),
           });
         } else if (msg.type === 'match:start') {
-          const parts = (msg.participants as Array<{
-            id: string;
-            callsign: string;
-            spireRank: number;
-            loadout: FighterLoadout;
-            spawnIndex: number;
-          }>).map((pt) => ({
-            ...pt,
-            team: pt.id === profileRef.current.playerId ? 1 : 2,
-            isLocalPlayer: pt.id === profileRef.current.playerId,
-          }));
+          const incomingRoomId = String(msg.roomId || '');
+          if (incomingRoomId && activeRoomIdRef.current === incomingRoomId) return;
+          activeRoomIdRef.current = incomingRoomId || null;
+          setIncomingInvite(null);
+          setInviteBanner(null);
+          const myWsId = wsPlayerIdRef.current;
+          const parts = sanitizeMatchParticipants(
+            (msg.participants as Array<{
+              id: string;
+              callsign: string;
+              accountLevel: number;
+              loadout: FighterLoadout;
+              spawnIndex: number;
+            }>).map((pt) => ({
+              ...pt,
+              team: pt.id === myWsId ? 1 : 2,
+              isLocalPlayer: pt.id === myWsId,
+            })),
+            myWsId,
+          );
+          if (parts.length < 2 || !parts.some((pt) => pt.isLocalPlayer)) return;
           launchMatch(
-            (msg.mode as MatchMode) || 'online_quick',
-            Number(msg.stratumId) || 1,
+            (msg.mode as MatchMode) || 'battle_royale',
+            Number(msg.islandSeed) || 1,
             parts,
             { isServerAuthoritative: true },
           );
@@ -453,234 +636,142 @@ export default function App() {
           setPendingGifts((prev) => [...prev, msg.bundle as GiftBundle]);
         } else if (msg.type === 'gift:pending' && Array.isArray(msg.bundles)) {
           setPendingGifts(msg.bundles as GiftBundle[]);
+        } else if (msg.type === 'chat:history' && Array.isArray(msg.messages)) {
+          setChatMessages(
+            (msg.messages as ChatMessage[]).reduce(
+              (acc, item) => appendUniqueChatMessage(acc, item, 80),
+              [] as ChatMessage[],
+            ),
+          );
+        } else if (msg.type === 'chat:message' && msg.message) {
+          const incoming = msg.message as ChatMessage;
+          setChatMessages((prev) => appendUniqueChatMessage(prev, incoming, 80));
+          if (
+            incoming.senderId !== wsPlayerIdRef.current &&
+            incoming.senderBaseId !== profileRef.current.playerId
+          ) {
+            setUnreadChatCount((c) => Math.min(99, c + 1));
+          }
         }
       };
 
       ws.onclose = () => {
+        setOnlineConnected(false);
         if (!closed) {
-          reconnectTimer = setTimeout(connect, 3000);
+          reconnectTimer = setTimeout(connect, 2500);
         }
       };
     };
 
     connect();
+    keepAliveTimer = setInterval(() => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'ping' }));
+      }
+    }, 15000);
     return () => {
       closed = true;
+      if (keepAliveTimer) clearInterval(keepAliveTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       ws?.close();
     };
   }, [launchMatch]);
 
-  // Match Actions
-  const startSpireDuel = useCallback(
-    (stratumId: number, hpRatio = 1.0) => {
-      const p = profileRef.current;
-      const stratum = STRATA.find((s) => s.id === stratumId) ?? STRATA[0];
-      const handle = SHADOW_PLAYER_HANDLES[(stratumId + p.heuristics.matchesLogged) % SHADOW_PLAYER_HANDLES.length];
-      launchMatch(
-        'spire_duel',
-        stratumId,
-        [
-          {
-            id: p.playerId,
-            callsign: p.callsign,
-            team: 1,
-            isLocalPlayer: true,
-            spireRank: p.spireRank,
-            loadout: p.loadout,
-            spawnIndex: 0,
-          },
-          {
-            id: `spire_rival_${stratumId}`,
-            callsign: handle,
-            team: 2,
-            isLocalPlayer: false,
-            spireRank: Math.max(2, 500 - stratum.id * 9),
-            loadout: buildShadowLoadout(stratumId, stratumId * 7),
-            spawnIndex: 1,
-          },
-        ],
-        { initialHpRatio: hpRatio },
-      );
-    },
-    [launchMatch],
-  );
+  // Keep WebSocket profile & Squad friend IDs synced after onboarding/friend adds
+  useEffect(() => {
+    if (!onlineConnected || wsRef.current?.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(
+      JSON.stringify({
+        type: 'auth',
+        playerId: wsPlayerIdRef.current,
+        basePlayerId: profile.playerId,
+        friendCode: profile.friendCode,
+        callsign: profile.callsign,
+        accountLevel: calculateLevelFromXp(profile.xp).level,
+        loadout: profile.loadout,
+        friendIds: profile.friends.map((f) => f.playerId),
+      }),
+    );
+  }, [onlineConnected, profile.playerId, profile.friendCode, profile.callsign, profile.xp, profile.loadout, profile.friends]);
 
-  const startBossContract = useCallback(
-    (stratumId: number) => {
+  const startRoyaleMode = useCallback(
+    (
+      mode: 'battle_royale' | 'zero_build' | 'reload',
+      islandSeed: number,
+      botCount: number,
+      quickDrop = false,
+    ) => {
       const p = profileRef.current;
-      const stratum = STRATA.find((s) => s.id === stratumId) ?? STRATA[0];
-      launchMatch('spire_boss', stratumId, [
+      const myLvl = calculateLevelFromXp(p.xp).level;
+      const participants: MatchParticipant[] = [
         {
           id: p.playerId,
           callsign: p.callsign,
           team: 1,
           isLocalPlayer: true,
-          spireRank: p.spireRank,
+          accountLevel: myLvl,
           loadout: p.loadout,
           spawnIndex: 0,
         },
-        {
-          id: `boss_${stratumId}`,
-          callsign: stratum.bossName,
-          team: 2,
+      ];
+      for (let i = 1; i <= botCount; i++) {
+        participants.push({
+          id: `island_bot_${islandSeed}_${i}`,
+          callsign: pickDistinctHandle(islandSeed + i * 7 + p.heuristics.matchesLogged, p.callsign),
+          team: i + 1,
           isLocalPlayer: false,
-          isBoss: true,
-          spireRank: Math.max(1, 500 - stratumId * 10),
-          loadout: {
-            ...buildShadowLoadout(stratumId, stratumId * 13),
-            armorId: stratumId >= 35 ? 'apex_sovereign' : 'obsidian_carapace',
-            headgearId: 'hg_apex_crown',
-            auraId: 'aura_sovereign',
-          },
-          spawnIndex: 1,
-        },
-      ]);
+          accountLevel: Math.max(1, myLvl + ((i % 5) - 2)),
+          loadout: buildBotLoadout(islandSeed * 5 + i * 11),
+          spawnIndex: i,
+        });
+      }
+      launchMatch(mode, islandSeed, participants, { quickDrop });
     },
     [launchMatch],
   );
 
   const startTutorial = useCallback(() => {
     const p = profileRef.current;
-    launchMatch('tutorial', 1, [
-      {
-        id: p.playerId,
-        callsign: p.callsign,
-        team: 1,
-        isLocalPlayer: true,
-        spireRank: p.spireRank,
-        loadout: p.loadout,
-        spawnIndex: 0,
-      },
-      {
-        id: 'trainer_ai',
-        callsign: '@TRAINER_AI',
-        team: 2,
-        isLocalPlayer: false,
-        spireRank: 100,
-        loadout: {
-          ...DEFAULT_LOADOUT,
-          chassisColor: '#1D4ED8',
-          coreColor: '#38BDF8',
-          armorId: 'cobalt_ceramic',
-        },
-        spawnIndex: 1,
-      },
-    ]);
-  }, [launchMatch]);
-
-  // Matchmaking Loading Flow (up to 10s searching for live humans, fills seamlessly with Shadow Fighters)
-  const beginMatchmaking = useCallback(
-    (mode: 'online_quick' | 'online_brawl') => {
-      const p = profileRef.current;
-      const stratumId =
-        mode === 'online_brawl'
-          ? selectedStratumId
-          : STRATA[Math.floor(Math.random() * Math.min(50, p.highestUnlockedStratum + 8))].id;
-      const localParticipant: MatchParticipant = {
-        id: p.playerId,
-        callsign: p.callsign,
-        team: 1,
-        isLocalPlayer: true,
-        spireRank: p.spireRank,
-        loadout: p.loadout,
-        spawnIndex: 0,
-      };
-      setMatchmaking({
-        mode,
-        stratumId,
-        secondsRemaining: 10,
-        roster: [localParticipant],
-        phaseLabel: 'Connecting to Spire WebSocket Relay...',
-      });
-      if (wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: 'queue:join', mode, stratumId }));
-      }
-    },
-    [selectedStratumId],
-  );
-
-  const deployMatchmakingRoster = useCallback(
-    (current: NonNullable<typeof matchmaking>) => {
-      if (wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: 'queue:leave' }));
-      }
-      const p = profileRef.current;
-      const needed = current.mode === 'online_brawl' ? 4 : 2;
-      const roster: MatchParticipant[] = [
+    const myLvl = calculateLevelFromXp(p.xp).level;
+    launchMatch(
+      'tutorial',
+      1,
+      [
         {
           id: p.playerId,
           callsign: p.callsign,
           team: 1,
           isLocalPlayer: true,
-          spireRank: p.spireRank,
+          accountLevel: myLvl,
           loadout: p.loadout,
           spawnIndex: 0,
         },
-      ];
-      for (let i = 1; i < needed; i++) {
-        const handle =
-          SHADOW_PLAYER_HANDLES[(current.stratumId + i * 5) % SHADOW_PLAYER_HANDLES.length];
-        roster.push({
-          id: `arena_rival_${i}_${Date.now()}`,
-          callsign: handle,
-          team: i + 1,
+        {
+          id: 'trainer_bot',
+          callsign: '@TRAINER_BOT',
+          team: 2,
           isLocalPlayer: false,
-          spireRank: Math.max(12, 420 - current.stratumId * 6 - i * 17),
-          loadout: buildShadowLoadout(current.stratumId, current.stratumId + i * 11),
-          spawnIndex: i,
-        });
-      }
-      launchMatch(current.mode, current.stratumId, roster);
-    },
-    [launchMatch],
-  );
+          accountLevel: 1,
+          loadout: DEFAULT_LOADOUT,
+          spawnIndex: 1,
+        },
+      ],
+      { quickDrop: true },
+    );
+  }, [launchMatch]);
 
-  // Matchmaking countdown ticker
-  useEffect(() => {
-    if (!matchmaking) return;
-    const timer = setInterval(() => {
-      setMatchmaking((prev) => {
-        if (!prev) return null;
-        const nextSec = prev.secondsRemaining - 1;
-        const needed = prev.mode === 'online_brawl' ? 4 : 2;
-        let nextRoster = prev.roster;
-        let phaseLabel = 'Scanning live online fighters...';
+  const launchSelectedLobbyMode = useCallback(() => {
+    if (lobbyMode === 'tutorial') {
+      startTutorial();
+    } else {
+      startRoyaleMode(lobbyMode, selectedIslandSeed, selectedBotCount, false);
+    }
+  }, [lobbyMode, selectedIslandSeed, selectedBotCount, startRoyaleMode, startTutorial]);
 
-        if (nextSec <= 6 && nextRoster.length < needed) {
-          const idx = nextRoster.length;
-          const handle =
-            SHADOW_PLAYER_HANDLES[(prev.stratumId + idx * 5) % SHADOW_PLAYER_HANDLES.length];
-          nextRoster = [
-            ...nextRoster,
-            {
-              id: `queued_rival_${idx}`,
-              callsign: handle,
-              team: idx + 1,
-              isLocalPlayer: false,
-              spireRank: Math.max(15, 380 - prev.stratumId * 5 - idx * 19),
-              loadout: buildShadowLoadout(prev.stratumId, prev.stratumId + idx * 11),
-              spawnIndex: idx,
-            },
-          ];
-          phaseLabel = 'Locking arena combatants into 3D crucible...';
-        }
-        if (nextSec <= 2) {
-          phaseLabel = 'Compiling arena shaders & spawning portals...';
-        }
-        if (nextSec <= 0) {
-          setTimeout(() => deployMatchmakingRoster({ ...prev, roster: nextRoster }), 0);
-          return null;
-        }
-        return { ...prev, secondsRemaining: nextSec, roster: nextRoster, phaseLabel };
-      });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [matchmaking, deployMatchmakingRoster]);
-
-  // Global Keyboard Shortcuts (P/Esc Pause, R Restart, M Mute, Enter/Space Start on Title)
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.repeat) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -694,44 +785,51 @@ export default function App() {
 
       if (
         screen === 'title' &&
+        !showSplash &&
         profileRef.current.onboarded &&
-        !spireOpen &&
+        !battlePassOpen &&
         !workshopOpen &&
         !friendsOpen &&
-        !matchmaking &&
-        (e.code === 'Enter' || e.code === 'Space')
+        !settingsOpen &&
+        !incomingInvite &&
+        e.code === 'Enter'
       ) {
         e.preventDefault();
-        startSpireDuel(selectedStratumId);
+        launchSelectedLobbyMode();
         return;
       }
 
-      if (screen === 'playing') {
-        if (e.code === 'Escape' || e.code === 'KeyP') {
-          setPaused((p) => {
-            const next = !p;
-            engineRef.current?.setPaused(next);
-            return next;
-          });
-        } else if (e.code === 'KeyR' && lastMatchConfigRef.current) {
-          setOutcome(null);
-          setPaused(false);
-          engineRef.current?.startMatch(lastMatchConfigRef.current);
-        }
+      if (screen === 'playing' && (e.code === 'Escape' || e.code === 'KeyP')) {
+        setPaused((p) => {
+          const next = !p;
+          engineRef.current?.setPaused(next);
+          return next;
+        });
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, spireOpen, workshopOpen, friendsOpen, matchmaking, selectedStratumId, startSpireDuel]);
+  }, [
+    screen,
+    showSplash,
+    battlePassOpen,
+    workshopOpen,
+    friendsOpen,
+    settingsOpen,
+    incomingInvite,
+    launchSelectedLobbyMode,
+  ]);
 
-  // Support ?autostart=1
+  // Support ?autostart=1 — drops straight into Battle Royale
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
+      setShowSplash(false);
       setProfile((prev) => ({ ...prev, onboarded: true, tutorialCompleted: true }));
-      setTimeout(() => startSpireDuel(1), 120);
+      const t = window.setTimeout(() => startRoyaleMode('battle_royale', 1, 5, true), 120);
+      return () => window.clearTimeout(t);
     }
-  }, [startSpireDuel]);
+  }, [startRoyaleMode]);
 
   const handleToggleMute = () => {
     setMuted((prev) => {
@@ -741,24 +839,74 @@ export default function App() {
     });
   };
 
-  const handleVolumeChange = (vol: number) => {
-    setVolume(vol);
-    if (vol > 0 && muted) {
-      setMuted(false);
-      soundEngine.setMuted(false);
-    }
-    soundEngine.setVolume(vol);
-  };
+  const handleToggleLootMode = useCallback(() => {
+    setProfile((prev) => {
+      const next: LootPickupMode = prev.lootPickupMode === 'manual' ? 'auto' : 'manual';
+      engineRef.current?.setLootPickupMode(next);
+      return { ...prev, lootPickupMode: next };
+    });
+  }, []);
 
   const handleReturnToTitle = () => {
+    if (
+      lastMatchConfigRef.current?.isServerAuthoritative &&
+      wsRef.current?.readyState === WebSocket.OPEN
+    ) {
+      wsRef.current.send(JSON.stringify({ type: 'match:leave' }));
+    }
+    activeRoomIdRef.current = null;
     setPaused(false);
     setOutcome(null);
     setScreen('title');
     setActiveMode('exhibition');
-    engineRef.current?.startExhibition(selectedStratumId, profile.loadout);
+    engineRef.current?.startExhibition(selectedIslandSeed, profile.loadout);
   };
 
-  const handleUnwrapGifts = async () => {
+  const handleClaimPassTier = (tier: BattlePassTierDef, seasonId?: string) => {
+    const activeSeasonId = seasonId ?? getMonthlyBattlePassSeason().seasonId;
+    const claimKey = getBattlePassClaimKey(activeSeasonId, tier.tier);
+    setProfile((prev) => {
+      const existingKeys = prev.claimedPassKeys ?? [];
+      if (existingKeys.includes(claimKey)) return prev;
+      const nextClaimedKeys = [...existingKeys, claimKey];
+      const nextClaimed = prev.claimedPassTiers.includes(tier.tier)
+        ? prev.claimedPassTiers
+        : [...prev.claimedPassTiers, tier.tier];
+      const nextUnlocked =
+        tier.rewardType === 'vbucks'
+          ? prev.unlockedItems
+          : Array.from(new Set([...prev.unlockedItems, tier.itemId]));
+      const nextVbucks =
+        tier.rewardType === 'vbucks' ? prev.vbucks + (tier.vbucksAmount ?? 100) : prev.vbucks;
+      const nextLoadout = { ...prev.loadout };
+      if (tier.rewardType === 'skin') nextLoadout.skinId = tier.itemId as SkinId;
+      else if (tier.rewardType === 'pickaxe') nextLoadout.pickaxeId = tier.itemId as PickaxeId;
+      else if (tier.rewardType === 'glider') nextLoadout.gliderId = tier.itemId as GliderId;
+      else if (tier.rewardType === 'backgear') nextLoadout.backGearId = tier.itemId;
+      else if (tier.rewardType === 'emote') nextLoadout.emoteId = tier.itemId as EmoteId;
+      return {
+        ...prev,
+        claimedPassTiers: nextClaimed,
+        claimedPassKeys: nextClaimedKeys,
+        unlockedItems: nextUnlocked,
+        vbucks: nextVbucks,
+        loadout: nextLoadout,
+      };
+    });
+  };
+
+  const handleBuyItem = (itemId: string, price: number) => {
+    setProfile((prev) => {
+      if (prev.unlockedItems.includes(itemId) || prev.vbucks < price) return prev;
+      return {
+        ...prev,
+        vbucks: prev.vbucks - price,
+        unlockedItems: [...prev.unlockedItems, itemId],
+      };
+    });
+  };
+
+  const handleClaimGifts = () => {
     const allItemIds = pendingGifts.flatMap((b) => b.items.map((i) => i.itemId));
     setProfile((prev) => ({
       ...prev,
@@ -770,17 +918,18 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ playerId: profile.playerId }),
     }).catch(() => {});
+    setInviteBanner({ tone: 'info', text: 'Unwrapped Squad Gifts into your Locker!' });
   };
 
-  const handleAddFriendByCode = async (code: string): Promise<string | null> => {
+  const handleAddFriend = async (codeOrId: string): Promise<{ ok: boolean; error?: string }> => {
     try {
       const res = await fetch('/api/friends/add', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ playerId: profile.playerId, targetCodeOrId: code }),
+        body: JSON.stringify({ playerId: profile.playerId, targetCodeOrId: codeOrId }),
       });
       const data = await res.json();
-      if (!res.ok) return data.error || 'Could not add friend.';
+      if (!res.ok) return { ok: false, error: data.error || 'Could not add friend.' };
       if (data.friend) {
         setProfile((prev) => ({
           ...prev,
@@ -789,15 +938,27 @@ export default function App() {
             : [...prev.friends, data.friend],
         }));
       }
-      return null;
+      return { ok: true };
     } catch {
-      return 'Network error while adding friend.';
+      return { ok: false, error: 'Network error while adding friend.' };
     }
+  };
+
+  const handleRemoveFriend = (targetPlayerId: string) => {
+    setProfile((prev) => ({
+      ...prev,
+      friends: removeFriendRecord(prev.friends, targetPlayerId),
+    }));
+    fetch('/api/friends/remove', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: profile.playerId, targetPlayerId }),
+    }).catch(() => {});
   };
 
   const handleAddFriendFromMatch = async () => {
     if (!outcome) return;
-    const code = `IRON-${outcome.rivalId.slice(-4).toUpperCase().padEnd(4, '7')}`;
+    const code = `FN-${outcome.rivalId.slice(-4).toUpperCase().padEnd(4, '7')}`;
     await fetch('/api/friends/add', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -808,8 +969,7 @@ export default function App() {
           playerId: outcome.rivalId,
           friendCode: code,
           callsign: outcome.rivalCallsign,
-          spireRank: outcome.rivalRank,
-          stratum: outcome.stratumId,
+          accountLevel: outcome.rivalLevel,
           loadout: outcome.rivalLoadout,
         },
       }),
@@ -825,8 +985,7 @@ export default function App() {
               playerId: outcome.rivalId,
               friendCode: code,
               callsign: outcome.rivalCallsign,
-              spireRank: outcome.rivalRank,
-              stratum: outcome.stratumId,
+              accountLevel: outcome.rivalLevel,
               loadout: outcome.rivalLoadout,
             },
           ],
@@ -834,7 +993,12 @@ export default function App() {
     setFriendAddedInMatch(true);
   };
 
-  const handleSendGiftBatch = async (toPlayerId: string, items: GiftItem[]): Promise<boolean> => {
+  const handleSendGiftCart = async (
+    toPlayerId: string,
+    items: GiftItem[],
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const cost = items.reduce((s, x) => s + x.price, 0);
+    if (profile.vbucks < cost) return { ok: false, error: 'Insufficient V-Bucks.' };
     try {
       const res = await fetch('/api/gifts/send-batch', {
         method: 'POST',
@@ -846,9 +1010,11 @@ export default function App() {
           items,
         }),
       });
-      return res.ok;
+      if (!res.ok) return { ok: false, error: 'Server rejected gift bundle.' };
+      setProfile((prev) => ({ ...prev, vbucks: Math.max(0, prev.vbucks - cost) }));
+      return { ok: true };
     } catch {
-      return false;
+      return { ok: false, error: 'Network error while sending gift.' };
     }
   };
 
@@ -856,68 +1022,111 @@ export default function App() {
     engineRef.current?.setVirtualInput(next);
   }, []);
 
+  const handleSendChat = useCallback((channel: ChatChannel, rawText: string) => {
+    const clean = sanitizeChatText(rawText, 220);
+    if (!clean) return;
+    if (wsRef.current?.readyState !== WebSocket.OPEN) {
+      setInviteBanner({ tone: 'error', text: 'Reconnecting to chat server...' });
+      return;
+    }
+    const clientMsgId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    wsRef.current.send(
+      JSON.stringify({
+        type: 'chat:send',
+        clientMsgId,
+        channel,
+        text: clean,
+      }),
+    );
+  }, []);
+
+  const handleClearUnreadChat = useCallback(() => {
+    setUnreadChatCount(0);
+  }, []);
+
   return (
-    <div className="relative min-h-screen w-full bg-[#0B0D11] text-slate-100">
-      {/* Isolated Full-Viewport 3D WebGL Canvas Mount */}
+    <div
+      data-landscape-forced={forceLandscape ? 'true' : 'false'}
+      className={
+        forceLandscape
+          ? 'fixed top-0 left-0 bg-[#081229] text-slate-100 overflow-hidden'
+          : 'fixed inset-0 bg-[#081229] text-slate-100 overflow-hidden'
+      }
+      style={
+        forceLandscape
+          ? {
+              width: `${viewport.vh}px`,
+              height: `${viewport.vw}px`,
+              transform: 'rotate(90deg) translateY(-100%)',
+              transformOrigin: 'top left',
+            }
+          : undefined
+      }
+    >
+      {/* Full-Viewport 3D WebGL Canvas Mount */}
       <div
         ref={canvasMountRef}
-        className="fixed inset-0 z-0 w-full h-full"
-        data-testid="iron-spire-3d-canvas"
+        className={
+          screen === 'playing'
+            ? 'absolute inset-0 z-0 w-full h-full pointer-events-auto'
+            : 'fixed inset-0 z-0 w-full h-full pointer-events-none'
+        }
+        data-testid="fortnite-3d-canvas"
       />
 
-      {/* Title Screen */}
+      {/* Fortnite Loading Splash */}
+      <LoadingSplash visible={showSplash && screen === 'title'} />
+
+      {/* Fortnite Lobby Screen */}
       {screen === 'title' && (
         <TitleScreen
           profile={profile}
-          selectedStratumId={selectedStratumId}
-          onlineCount={onlinePlayers.length}
-          phoneMode={phoneMode}
-          muted={muted}
-          volume={volume}
-          fightMeBanner={
-            fightMeChallenge
-              ? `Challenger Ready: ${fightMeChallenge.callsign} (Rank #${fightMeChallenge.spireRank})`
-              : null
-          }
-          onTogglePhoneMode={() => setPhoneMode((p) => !p)}
-          onToggleMute={handleToggleMute}
-          onVolumeChange={handleVolumeChange}
-          onEnterPit={() => startSpireDuel(selectedStratumId)}
-          onOnlineQuick={() => beginMatchmaking('online_quick')}
-          onOnlineBrawl={() => beginMatchmaking('online_brawl')}
+          lobbyMode={lobbyMode}
+          selectedIslandSeed={selectedIslandSeed}
+          selectedBotCount={selectedBotCount}
+          matchSnapshot={snapshot}
+          onlinePlayers={onlinePlayers}
+          onlineConnected={onlineConnected}
+          incomingInvite={incomingInvite}
+          incomingGifts={pendingGifts}
+          onSelectMode={setLobbyMode}
+          onSelectIslandSeed={setSelectedIslandSeed}
+          onSelectBotCount={setSelectedBotCount}
+          onStartMatch={launchSelectedLobbyMode}
+          onOpenWorkshop={(tab = 'outfits', friendId) => {
+            setWorkshopTab(tab);
+            setGiftFriendId(friendId ?? null);
+            setWorkshopOpen(true);
+          }}
+          onOpenBattlePass={() => setBattlePassOpen(true)}
           onOpenFriends={() => setFriendsOpen(true)}
-          onOpenSpireMap={() => setSpireOpen(true)}
-          onOpenWorkshop={() => setWorkshopOpen(true)}
-          onStartTutorial={startTutorial}
-          onFightMeLaunch={
-            fightMeChallenge
-              ? () => {
-                  const ch = fightMeChallenge;
-                  setFightMeChallenge(null);
-                  launchMatch('fight_me', ch.stratum, [
-                    {
-                      id: profile.playerId,
-                      callsign: profile.callsign,
-                      team: 1,
-                      isLocalPlayer: true,
-                      spireRank: profile.spireRank,
-                      loadout: profile.loadout,
-                      spawnIndex: 0,
-                    },
-                    {
-                      id: ch.playerId,
-                      callsign: ch.callsign,
-                      team: 2,
-                      isLocalPlayer: false,
-                      spireRank: ch.spireRank,
-                      loadout: ch.loadout,
-                      heuristics: ch.heuristics,
-                      spawnIndex: 1,
-                    },
-                  ]);
-                }
-              : undefined
-          }
+          onOpenSettings={() => setSettingsOpen(true)}
+          onChallengeFriend={(targetPlayerId) => {
+            if (wsRef.current?.readyState !== WebSocket.OPEN) {
+              setInviteBanner({ tone: 'error', text: 'Reconnecting to Island server...' });
+              return;
+            }
+            wsRef.current.send(JSON.stringify({ type: 'invite:send', targetPlayerId }));
+          }}
+          onRespondInvite={(accepted) => {
+            if (!incomingInvite) return;
+            wsRef.current?.send(
+              JSON.stringify({
+                type: 'invite:respond',
+                fromPlayerId: incomingInvite.fromPlayerId,
+                accepted,
+              }),
+            );
+            setIncomingInvite(null);
+          }}
+          onClaimGifts={handleClaimGifts}
+          onTriggerEmote={() => engineRef.current?.triggerLobbyEmote(profile.loadout.emoteId)}
+          onResetTutorial={startTutorial}
+          chatMessages={chatMessages}
+          unreadChatCount={unreadChatCount}
+          wsPlayerId={wsPlayerIdRef.current}
+          onSendChat={handleSendChat}
+          onClearUnreadChat={handleClearUnreadChat}
         />
       )}
 
@@ -931,7 +1140,7 @@ export default function App() {
           muted={muted}
           phoneMode={phoneMode}
           outcome={outcome}
-          portalFlashColor={portalFlashColor}
+          portalFlashColor={null}
           onTogglePause={() => {
             setPaused((p) => {
               const next = !p;
@@ -940,12 +1149,17 @@ export default function App() {
             });
           }}
           onToggleMute={handleToggleMute}
+          onToggleLootMode={handleToggleLootMode}
           onRestartMatch={() => {
-            if (lastMatchConfigRef.current) {
-              setOutcome(null);
-              setPaused(false);
-              engineRef.current?.startMatch(lastMatchConfigRef.current);
+            const cfg = lastMatchConfigRef.current;
+            if (!cfg) return;
+            if (cfg.isServerAuthoritative) {
+              handleReturnToTitle();
+              return;
             }
+            setOutcome(null);
+            setPaused(false);
+            engineRef.current?.startMatch(cfg);
           }}
           onExitToTitle={handleReturnToTitle}
           onSkipTutorial={() => {
@@ -953,174 +1167,145 @@ export default function App() {
             handleReturnToTitle();
           }}
           onCompleteTutorial={() => engineRef.current?.completeTutorial()}
-          onCashOut={() => {
-            setProfile((prev) => ({
-              ...prev,
-              safeCreds: prev.safeCreds + prev.pocketCreds,
-              pocketCreds: 0,
-              doubleDownStreak: 0,
-            }));
-            handleReturnToTitle();
-          }}
-          onDoubleDown={() => {
-            setProfile((prev) => ({
-              ...prev,
-              doubleDownStreak: Math.min(3, prev.doubleDownStreak + 1),
-            }));
-            startSpireDuel(selectedStratumId, 0.65);
-          }}
           onAddFriendFromMatch={handleAddFriendFromMatch}
+          onSelectSlot={(slot) => engineRef.current?.setActiveSlot(slot)}
+          onCycleMaterial={() => engineRef.current?.cycleBuildMaterial()}
+          onEndMatchEarly={() => engineRef.current?.endMatchEarly()}
+          onSetAds={(held) => engineRef.current?.setAdsHeld(held)}
+          onTriggerEmote={(emoteId) => engineRef.current?.triggerLobbyEmote(emoteId)}
           friendAddedInMatch={friendAddedInMatch}
           onVirtualInput={handleVirtualInput}
+          chatMessages={chatMessages}
+          onlinePlayers={onlinePlayers}
+          onlineConnected={onlineConnected}
+          wsPlayerId={wsPlayerIdRef.current}
+          onSendChat={handleSendChat}
+          onClearUnreadChat={handleClearUnreadChat}
         />
       )}
 
-      {/* Mandatory First-Login Onboarding Modal */}
-      {!profile.onboarded && (
+      {/* First-Time Display Name Setup (Default Recruit Jonesy) */}
+      {!profile.onboarded && !showSplash && (
         <OnboardingModal
           initialCallsign={profile.callsign}
-          initialBirthYear={profile.birthYear}
-          initialFrame={profile.loadout.frame}
-          onSubmit={({ callsign, birthYear, frame }) => {
+          onSubmit={({ callsign }) => {
             setProfile((prev) => ({
               ...prev,
               callsign,
-              birthYear,
               onboarded: true,
-              loadout: { ...prev.loadout, frame },
+              loadout: sanitizeLoadout(prev.loadout),
             }));
-            setTimeout(() => startTutorial(), 80);
           }}
         />
       )}
 
-      {/* Matchmaking Loading Screen */}
-      {matchmaking && (
-        <MatchmakingOverlay
-          mode={matchmaking.mode}
-          stratumId={matchmaking.stratumId}
-          secondsRemaining={matchmaking.secondsRemaining}
-          roster={matchmaking.roster}
-          phaseLabel={matchmaking.phaseLabel}
-          onCancel={() => {
-            if (wsRef.current?.readyState === WebSocket.OPEN) {
-              wsRef.current.send(JSON.stringify({ type: 'queue:leave' }));
-            }
-            setMatchmaking(null);
-          }}
-          onDeployNow={() => deployMatchmakingRoster(matchmaking)}
-        />
-      )}
-
-      {/* Modals */}
-      {spireOpen && (
+      {/* Battle Pass Modal (Whole Skins + Gear + V-Bucks) */}
+      {battlePassOpen && (
         <SpireMapModal
           profile={profile}
-          selectedStratumId={selectedStratumId}
-          onSelectStratum={(id) => setSelectedStratumId(id)}
-          onStartDuel={(id) => startSpireDuel(id)}
-          onStartBoss={(id) => startBossContract(id)}
-          onClose={() => setSpireOpen(false)}
+          onClaimTier={handleClaimPassTier}
+          onEquipSkin={(skinId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, skinId } }))
+          }
+          onClose={() => setBattlePassOpen(false)}
         />
       )}
 
+      {/* Locker & Item Shop Modal */}
       {workshopOpen && (
         <RigWorkshopModal
           profile={profile}
-          onUpdateProfile={(updater) => setProfile(updater)}
-          onSendGiftBatch={handleSendGiftBatch}
-          onClose={() => {
-            setWorkshopOpen(false);
-            if (screen === 'title') {
-              engineRef.current?.startExhibition(selectedStratumId, profile.loadout);
-            }
-          }}
+          initialTab={workshopTab}
+          initialGiftFriendId={giftFriendId}
+          onUpdateCallsign={(callsign) =>
+            setProfile((prev) => ({ ...prev, callsign }))
+          }
+          onEquipSkin={(skinId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, skinId } }))
+          }
+          onEquipPickaxe={(pickaxeId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, pickaxeId } }))
+          }
+          onEquipGlider={(gliderId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, gliderId } }))
+          }
+          onEquipBackGear={(backGearId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, backGearId } }))
+          }
+          onEquipAura={(auraId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, auraId } }))
+          }
+          onEquipEmote={(emoteId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, emoteId } }))
+          }
+          onBuyItem={handleBuyItem}
+          onSendGiftCart={handleSendGiftCart}
+          onClose={() => setWorkshopOpen(false)}
         />
       )}
 
+      {/* Squad / Friends Modal */}
       {friendsOpen && (
         <FriendsModal
           profile={profile}
           onlinePlayers={onlinePlayers}
-          onAddFriendByCode={handleAddFriendByCode}
-          onChallengeFriend={(targetPlayerId, stratumId) => {
-            wsRef.current?.send(
-              JSON.stringify({ type: 'invite:send', targetPlayerId, stratumId }),
-            );
+          onlineConnected={onlineConnected}
+          chatMessages={chatMessages}
+          wsPlayerId={wsPlayerIdRef.current}
+          onSendChat={handleSendChat}
+          onClearUnreadChat={handleClearUnreadChat}
+          onAddFriend={handleAddFriend}
+          onRemoveFriend={handleRemoveFriend}
+          onChallengeFriend={(targetPlayerId) => {
+            if (wsRef.current?.readyState !== WebSocket.OPEN) {
+              setInviteBanner({ tone: 'error', text: 'Reconnecting to Island server...' });
+              return;
+            }
+            wsRef.current.send(JSON.stringify({ type: 'invite:send', targetPlayerId }));
+            setFriendsOpen(false);
           }}
-          onToggleFavoriteArena={(id) =>
-            setProfile((prev) => ({
-              ...prev,
-              favoriteArenas: prev.favoriteArenas.includes(id)
-                ? prev.favoriteArenas.filter((a) => a !== id)
-                : [...prev.favoriteArenas, id],
-            }))
-          }
+          onGiftFriend={(friendId) => {
+            setFriendsOpen(false);
+            setGiftFriendId(friendId);
+            setWorkshopTab('shop');
+            setWorkshopOpen(true);
+          }}
           onClose={() => setFriendsOpen(false)}
         />
       )}
 
-      {/* Live Incoming 1v1 Friend Duel Invite */}
-      {incomingInvite && (
-        <div
-          className="fixed bottom-5 right-5 z-50 w-80 rounded-xl border border-amber-500/50 bg-[#12161F] p-4 shadow-2xl animate-modal-enter"
-          role="dialog"
-          aria-label="Incoming Duel Challenge"
-        >
-          <div className="flex items-center gap-3">
-            <FighterAvatar loadout={incomingInvite.fromLoadout} size={42} />
-            <div>
-              <div className="text-xs font-mono-tabular text-amber-400">LIVE 1v1 DUEL INVITE</div>
-              <div className="font-display text-xl font-bold text-white">
-                {incomingInvite.fromCallsign} (#{incomingInvite.fromRank})
-              </div>
-              <div className="text-xs text-slate-400">
-                Arena: Stratum {incomingInvite.stratumId}
-              </div>
-            </div>
-          </div>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                wsRef.current?.send(
-                  JSON.stringify({
-                    type: 'invite:respond',
-                    fromPlayerId: incomingInvite.fromPlayerId,
-                    stratumId: incomingInvite.stratumId,
-                    accepted: true,
-                  }),
-                );
-                setIncomingInvite(null);
-              }}
-              className="rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#0B0D11] py-2 text-xs font-extrabold cursor-pointer"
-            >
-              Accept Duel
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                wsRef.current?.send(
-                  JSON.stringify({
-                    type: 'invite:respond',
-                    fromPlayerId: incomingInvite.fromPlayerId,
-                    stratumId: incomingInvite.stratumId,
-                    accepted: false,
-                  }),
-                );
-                setIncomingInvite(null);
-              }}
-              className="rounded-lg border border-white/15 text-slate-300 py-2 text-xs font-semibold cursor-pointer"
-            >
-              Decline
-            </button>
-          </div>
-        </div>
+      {/* Settings Modal */}
+      {settingsOpen && (
+        <SettingsModal
+          profile={profile}
+          onChangeLootPickupMode={(lootPickupMode) => {
+            setProfile((prev) => ({ ...prev, lootPickupMode }));
+            engineRef.current?.setLootPickupMode(lootPickupMode);
+          }}
+          onResetTutorial={startTutorial}
+          onClose={() => setSettingsOpen(false)}
+        />
       )}
 
-      {/* Giant Interactive Present Box Reveal Modal */}
-      {pendingGifts.length > 0 && profile.onboarded && (
-        <PresentRevealModal bundles={pendingGifts} onUnwrapAll={handleUnwrapGifts} />
+      {/* Invite / Status Banner */}
+      {inviteBanner && !incomingInvite && (
+        <div
+          className={`fixed inset-x-3 bottom-3 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:w-80 z-50 rounded-xl border px-4 py-3 shadow-2xl animate-banner-in flex items-center justify-between gap-3 ${
+            inviteBanner.tone === 'error'
+              ? 'border-red-500/50 bg-[#1A1215] text-red-200'
+              : 'border-sky-400/50 bg-[#081538] text-sky-200'
+          }`}
+          role="status"
+        >
+          <span className="text-xs font-medium">{inviteBanner.text}</span>
+          <button
+            type="button"
+            onClick={() => setInviteBanner(null)}
+            className="text-xs font-bold text-slate-300 hover:text-white shrink-0 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
       )}
     </div>
   );
