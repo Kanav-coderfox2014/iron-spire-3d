@@ -2,12 +2,9 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from './audio';
 import {
-  BOT_SKIN_POOL,
   DEFAULT_LOADOUT,
-  GLIDERS,
   PICKAXES,
   RARITY_COLORS,
-  SHADOW_PLAYER_HANDLES,
   TUTORIAL_STEPS,
 } from './catalog';
 import {
@@ -35,6 +32,7 @@ import {
   LASER_MIN_RADIUS,
   LASER_SHRINK_PER_SEC,
   LASER_START_RADIUS,
+  MAX_STORM_PHASES,
   performMagReload,
   resolveBuildPieceHorizontal,
   sanitizeMatchParticipants,
@@ -62,6 +60,7 @@ import {
   KillFeedEntry,
   LootPickupMode,
   LootSpawn,
+  MapBiome,
   MatchMode,
   MatchParticipant,
   MaterialType,
@@ -237,7 +236,13 @@ interface SimFighter {
   aiChestTargetId: string | null;
   aiPatrolX: number;
   aiPatrolZ: number;
+  aiPatrolTimer: number;
   aiStuckTimer: number;
+  aiUnstuckTimer: number;
+  aiUnstuckAngle: number;
+  aiLosTimer: number;
+  aiHasLos: boolean;
+  aiAnimAccum: number;
   aiLastX: number;
   aiLastZ: number;
   stats: ReturnType<typeof computeFighterStats>;
@@ -486,6 +491,9 @@ export class Arena3DEngine {
   private parryAttempts = 0;
   private dashCount = 0;
 
+  // Active map biome
+  private biome: MapBiome = 'emerald';
+
   // Lights
   private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
@@ -516,7 +524,8 @@ export class Arena3DEngine {
     });
 
     if (this.renderer) {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isSoftwareGl ? 1 : 2));
+      // Capped at 1.25 for crisp visuals with much lower VRAM/RAM usage on 8GB machines
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isSoftwareGl ? 1 : 1.25));
       this.renderer.setSize(width, height);
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -583,12 +592,12 @@ export class Arena3DEngine {
     this.sparkMesh.instanceMatrix.needsUpdate = true;
     this.scene.add(this.sparkMesh);
 
-    // Pre-allocated Bullet Projectile Tracer InstancedMesh (64 bullets)
+    // Pre-allocated Bullet Projectile Tracer InstancedMesh (128 bullets for 50-player firefights)
     const bulletGeo = new THREE.BoxGeometry(0.12, 0.12, 1.05);
     const bulletMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF' });
-    this.bulletMesh = new THREE.InstancedMesh(bulletGeo, bulletMat, 64);
+    this.bulletMesh = new THREE.InstancedMesh(bulletGeo, bulletMat, 128);
     this.bulletMesh.frustumCulled = false;
-    for (let i = 0; i < 64; i++) {
+    for (let i = 0; i < 128; i++) {
       this.bullets.push({
         active: false,
         ownerId: '',
@@ -980,12 +989,53 @@ export class Arena3DEngine {
 
     this.clearCurrentMatch();
 
-    const skyAmbient = '#8BD8FF';
-    this.scene.background = new THREE.Color(skyAmbient);
-    (this.scene.fog as THREE.FogExp2).color.set(skyAmbient);
+    this.biome =
+      config.mode === 'zero_build'
+        ? 'desert'
+        : config.mode === 'reload'
+        ? 'neon'
+        : 'emerald';
 
-    const maxAniso = this.renderer ? Math.min(8, this.renderer.capabilities.getMaxAnisotropy()) : 1;
-    this.arena = buildArena3D(config.islandSeed, maxAniso, this.compact, config.mode === 'tutorial');
+    const skyAmbient =
+      this.biome === 'desert' ? '#E9A465' : this.biome === 'neon' ? '#24174F' : '#8BD8FF';
+    this.scene.background = new THREE.Color(
+      this.biome === 'desert' ? '#F6B26B' : this.biome === 'neon' ? '#1A133B' : '#8BD8FF',
+    );
+    (this.scene.fog as THREE.FogExp2).color.set(skyAmbient);
+    if (this.biome === 'desert') {
+      this.hemiLight.color.set('#FFE4B5');
+      this.hemiLight.groundColor.set('#C27A3E');
+      this.hemiLight.intensity = 1.32;
+      this.keyLight.color.set('#FFE2A8');
+      this.keyLight.intensity = 2.95;
+      this.rimLight.color.set('#F97316');
+      this.rimLight.intensity = 0.78;
+    } else if (this.biome === 'neon') {
+      this.hemiLight.color.set('#818CF8');
+      this.hemiLight.groundColor.set('#0E7490');
+      this.hemiLight.intensity = 1.28;
+      this.keyLight.color.set('#E0E7FF');
+      this.keyLight.intensity = 2.15;
+      this.rimLight.color.set('#E879F9');
+      this.rimLight.intensity = 1.15;
+    } else {
+      this.hemiLight.color.set('#BAE6FD');
+      this.hemiLight.groundColor.set('#22A947');
+      this.hemiLight.intensity = 1.38;
+      this.keyLight.color.set('#FFF3D6');
+      this.keyLight.intensity = 2.65;
+      this.rimLight.color.set('#60A5FA');
+      this.rimLight.intensity = 0.86;
+    }
+
+    const maxAniso = this.renderer ? Math.min(4, this.renderer.capabilities.getMaxAnisotropy()) : 1;
+    this.arena = buildArena3D(
+      config.islandSeed,
+      maxAniso,
+      this.compact,
+      config.mode === 'tutorial',
+      this.biome,
+    );
     this.scene.add(this.arena.group);
 
     this.harvestNodes = this.arena.layout.harvestNodes
@@ -1129,7 +1179,9 @@ export class Arena3DEngine {
       initialHpRatio?: number;
     },
   ): SimFighter {
-    const rig = buildFighterRig3D(p.loadout);
+    // Keep dynamic shadows on local hero + closest 5 rivals for smooth 8GB RAM performance at 50 players
+    const castShadows = p.isLocalPlayer || idx <= 5;
+    const rig = buildFighterRig3D(p.loadout, { castShadows });
     // Authentic Fortnite: start unarmed on Lobby pedestal ('heal' hides tools) or Pickaxe-only in match!
     rig.setActiveTool(this.mode === 'exhibition' ? 'heal' : 'pickaxe');
     this.scene.add(rig.root);
@@ -1153,17 +1205,10 @@ export class Arena3DEngine {
       sz = -18;
       yaw = idx === 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
     } else if (this.config?.quickDrop && this.isRoyaleMode()) {
-      const quickCoords = [
-        { x: -16, z: -26 },
-        { x: 26, z: -24 },
-        { x: -42, z: -18 },
-        { x: 38, z: 32 },
-        { x: -36, z: 38 },
-        { x: 48, z: -48 },
-      ];
-      const qc = quickCoords[idx % quickCoords.length];
-      sx = qc.x;
-      sz = qc.z;
+      const spreadAngle = idx * 2.399963 + this.islandSeed * 0.4;
+      const spreadDist = 18 + ((idx * 17) % Math.max(40, (this.arena?.layout.radius ?? 185) * 0.62));
+      sx = Math.round(Math.cos(spreadAngle) * spreadDist);
+      sz = Math.round(Math.sin(spreadAngle) * spreadDist);
       yaw = Math.atan2(-sx, -sz);
     }
 
@@ -1216,7 +1261,7 @@ export class Arena3DEngine {
       sprinting: false,
       slideTimer: 0,
       skyPhase,
-      busDropTime: Math.min(0.82, 0.14 + idx * 0.12),
+      busDropTime: Math.min(0.84, Math.max(0.11, 0.11 + ((idx * 0.6180339887) % 1) * 0.71)),
       pose: skyPhase === 'bus' ? 'skydive' : 'idle',
       actionTimer: 0,
       actionDuration: 0.3,
@@ -1279,9 +1324,15 @@ export class Arena3DEngine {
       aiAggroTimer: 0,
       aiLootTargetId: null,
       aiChestTargetId: null,
-      aiPatrolX: sx * 0.5,
-      aiPatrolZ: sz * 0.5,
+      aiPatrolX: Math.cos(idx * 2.399963) * 32,
+      aiPatrolZ: Math.sin(idx * 2.399963) * 32,
+      aiPatrolTimer: 1.5 + (idx % 5) * 0.8,
       aiStuckTimer: 0,
+      aiUnstuckTimer: 0,
+      aiUnstuckAngle: 0,
+      aiLosTimer: (idx % 6) * 0.05,
+      aiHasLos: false,
+      aiAnimAccum: 0,
       aiLastX: sx,
       aiLastZ: sz,
       stats,
@@ -1694,7 +1745,7 @@ export class Arena3DEngine {
     // Advance Battle Bus flight path while any fighter is aboard or bus is still crossing
     const anyOnBus = this.fighters.some((f) => f.skyPhase === 'bus' && f.hp > 0);
     if (this.arena && (anyOnBus || this.busProgress < 1)) {
-      this.busProgress = Math.min(1, this.busProgress + dt * 0.055);
+      this.busProgress = Math.min(1, this.busProgress + dt * 0.034);
       if (this.busProgress < 0.99) {
         const pose = computeBattleBusPose(this.busProgress, this.arena.layout.radius);
         this.arena.setBusPose(pose, this.elapsed);
@@ -1703,7 +1754,7 @@ export class Arena3DEngine {
       }
     }
 
-    // Active Storm Circle Closing & Phase Progression
+    // Active Storm Circle Closing & 7-Phase Longer Progression
     if (this.mode !== 'tutorial') {
       this.laserRadius = computeNextLaserRadius(
         this.laserRadius,
@@ -1712,7 +1763,7 @@ export class Arena3DEngine {
         dt,
       );
       this.stormPhaseSecondsLeft = Math.max(0, this.stormPhaseSecondsLeft - dt);
-      if (this.stormPhaseSecondsLeft <= 0 && this.stormPhase < 5) {
+      if (this.stormPhaseSecondsLeft <= 0 && this.stormPhase < MAX_STORM_PHASES) {
         this.stormPhase += 1;
         const nextPhase = computeStormPhase(this.stormPhase, this.arena?.layout.radius);
         this.laserMinRadius = nextPhase.minRadius;
@@ -1774,6 +1825,37 @@ export class Arena3DEngine {
     // Step each fighter
     for (const f of this.fighters) {
       this.stepFighter(f, dt);
+    }
+
+    // Lightweight anti-overlap body separation so 50 fighters never stack/glitch inside each other
+    const nFighters = this.fighters.length;
+    const minSep = 1.25;
+    const minSepSq = minSep * minSep;
+    for (let i = 0; i < nFighters; i++) {
+      const a = this.fighters[i];
+      if (a.hp <= 0 || a.skyPhase !== 'ground') continue;
+      for (let j = i + 1; j < nFighters; j++) {
+        const b = this.fighters[j];
+        if (b.hp <= 0 || b.skyPhase !== 'ground') continue;
+        if (Math.abs(a.y - b.y) > 2.2) continue;
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minSepSq) {
+          const dist = Math.sqrt(dSq);
+          const nx = dist > 0.001 ? dx / dist : Math.cos((i + j) * 1.7);
+          const nz = dist > 0.001 ? dz / dist : Math.sin((i + j) * 1.7);
+          const push = (minSep - dist) * 0.5;
+          if (!a.isLocalPlayer) {
+            a.x -= nx * push;
+            a.z -= nz * push;
+          }
+          if (!b.isLocalPlayer) {
+            b.x += nx * push;
+            b.z += nz * push;
+          }
+        }
+      }
     }
 
     // Update Cyan Hologram Build Blueprint Preview for Local Player
@@ -2306,7 +2388,20 @@ export class Arena3DEngine {
 
     f.rig.root.position.set(f.x, f.y, f.z);
     const yawDiff = ((f.yaw - f.rig.root.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-    f.rig.root.rotation.y += yawDiff * (1 - Math.exp(-16 * dt));
+    f.rig.root.rotation.y += yawDiff * (1 - Math.exp(-(f.isLocalPlayer ? 18 : 10) * dt));
+
+    // Distance-based animation throttling keeps 50-player matches butter-smooth
+    const localRef = this.getLocalFighter();
+    const distToCam =
+      f.isLocalPlayer || !localRef ? 0 : Math.hypot(f.x - localRef.x, f.z - localRef.z);
+    f.rig.root.visible = f.isLocalPlayer || distToCam <= 115;
+    if (!f.rig.root.visible) return;
+
+    f.aiAnimAccum += dt;
+    const animInterval = distToCam > 85 ? 0.14 : distToCam > 48 ? 0.06 : 0;
+    if (f.aiAnimAccum < animInterval) return;
+    const animDt = f.aiAnimAccum;
+    f.aiAnimAccum = 0;
 
     const actionProgress = f.actionDuration > 0 ? 1 - f.actionTimer / f.actionDuration : 0;
     const animTime =
@@ -2321,7 +2416,7 @@ export class Arena3DEngine {
       actionProgress,
       f.attackIndex,
       f.loadout.emoteId ?? 'em_boogie',
-      dt,
+      animDt,
     );
   }
 
@@ -2357,9 +2452,12 @@ export class Arena3DEngine {
         f.vz = Math.cos(this.cameraYaw) * (f.skyPhase === 'glider' ? 8.5 : 3.5);
       }
     } else {
-      // Bot flies toward a POI near center
-      const tx = ((f.team * 37) % 90) - 45;
-      const tz = ((f.team * 53) % 90) - 45;
+      // Spread all 49 bots across the entire island using golden-angle spacing
+      const maxSpread = Math.min(115, Math.max(48, (this.arena?.layout.radius ?? 185) * 0.68));
+      const angle = f.team * 2.399963 + this.islandSeed * 0.35;
+      const radial = 20 + ((f.team * 23) % Math.max(25, Math.round(maxSpread - 20)));
+      const tx = Math.cos(angle) * radial;
+      const tz = Math.sin(angle) * radial;
       const dx = tx - f.x;
       const dz = tz - f.z;
       const dist = Math.hypot(dx, dz) || 1;
@@ -3585,42 +3683,65 @@ export class Arena3DEngine {
 
   private stepFighterAI(f: SimFighter, dt: number, speedBonus: number): void {
     f.aiThinkTimer -= dt;
+    f.aiLosTimer -= dt;
+    f.aiPatrolTimer -= dt;
     f.aiJumpCooldown = Math.max(0, f.aiJumpCooldown - dt);
     f.aiBurstTimer = Math.max(0, f.aiBurstTimer - dt);
     f.aiAggroTimer = Math.max(0, f.aiAggroTimer - dt);
+    f.aiUnstuckTimer = Math.max(0, f.aiUnstuckTimer - dt);
 
-    const enemy = this.fighters
-      .filter((other) => other.id !== f.id && other.team !== f.team && other.hp > 0)
-      .sort((a, b) => Math.hypot(a.x - f.x, a.z - f.z) - Math.hypot(b.x - f.x, b.z - f.z))[0];
+    // Zero-allocation nearest alive opponent search + alive count for endgame awareness
+    let enemy: SimFighter | undefined;
+    let enemyDist = 99999;
+    let aliveCount = 0;
+    for (let i = 0; i < this.fighters.length; i++) {
+      const other = this.fighters[i];
+      if (other.hp <= 0) continue;
+      aliveCount += 1;
+      if (other.id === f.id || other.team === f.team || other.skyPhase === 'bus') continue;
+      const d = Math.hypot(other.x - f.x, other.z - f.z);
+      if (d < enemyDist) {
+        enemyDist = d;
+        enemy = other;
+      }
+    }
 
     const centerX = this.stormCenterX;
     const centerZ = this.stormCenterZ;
     const distFromCenter = Math.hypot(f.x - centerX, f.z - centerZ);
-    const enemyDist = enemy ? Math.hypot(enemy.x - f.x, enemy.z - f.z) : 999;
     const buildings = this.arena?.layout.buildings ?? [];
     const totalAmmo = f.magAmmo + f.reserveAmmo;
     const gun = f.gunId ? getGunDef(f.gunId) : null;
     const hasGun = gun !== null;
+    const isEndgame = aliveCount <= 12 || this.laserRadius <= 42;
 
     // Open nearby Gold Chests when AI runs past one
     if (!hasGun || f.shield < 50) {
       this.tryOpenNearestChest(f);
     }
 
-    const hasLoS = enemy
-      ? hasLineOfSight(
-          f.x,
-          f.y,
-          f.z,
-          enemy.x,
-          enemy.y,
-          enemy.z,
-          this.islandSeed,
-          this.compact,
-          buildings,
-          this.builtWalls,
-        )
-      : false;
+    // Throttle expensive terrain/wall line-of-sight checks so 49 bots stay super smooth
+    if (enemy && f.aiLosTimer <= 0) {
+      f.aiLosTimer = 0.24 + Math.random() * 0.16;
+      f.aiHasLos =
+        enemyDist <= 88
+          ? hasLineOfSight(
+              f.x,
+              f.y,
+              f.z,
+              enemy.x,
+              enemy.y,
+              enemy.z,
+              this.islandSeed,
+              this.compact,
+              buildings,
+              this.builtWalls,
+            )
+          : false;
+    } else if (!enemy) {
+      f.aiHasLos = false;
+    }
+    const hasLoS = f.aiHasLos;
 
     if (enemy && hasLoS && enemyDist <= 68) {
       f.aiAggroTimer = Math.max(f.aiAggroTimer, 6.0);
@@ -3644,25 +3765,26 @@ export class Arena3DEngine {
       return;
     }
 
-    if (f.healing && (enemyDist < 8.5 || f.hitFlash > 0.75)) {
+    if (f.healing && (enemyDist < 9.5 || f.hitFlash > 0.7)) {
       f.healing = false;
     }
 
     const combatPriority = Boolean(
       enemy &&
-        shouldAiPrioritizeCombat({
-          enemyDist,
-          hasLos: hasLoS,
-          aggroTimer: f.aiAggroTimer,
-          totalAmmo,
-          hasGun,
-          hpRatio: f.hp / Math.max(1, f.maxHp),
-        }),
+        (isEndgame ||
+          shouldAiPrioritizeCombat({
+            enemyDist,
+            hasLos: hasLoS,
+            aggroTimer: f.aiAggroTimer,
+            totalAmmo,
+            hasGun,
+            hpRatio: f.hp / Math.max(1, f.maxHp),
+          })),
     );
 
     if (f.aiThinkTimer <= 0) {
-      f.aiThinkTimer = 0.24 + Math.random() * 0.22;
-      if (Math.random() < 0.3) f.aiStrafeDir *= -1;
+      f.aiThinkTimer = 0.26 + Math.random() * 0.24;
+      if (Math.random() < 0.34) f.aiStrafeDir *= -1;
 
       if (combatPriority) {
         f.aiLootTargetId = null;
@@ -3675,11 +3797,12 @@ export class Arena3DEngine {
         let bestLoot: ActiveLootState | null = null;
         let bestChest: ActiveChestState | null = null;
         let bestScore = -Infinity;
+        const lootSafeMax = Math.max(6, this.laserRadius - 6);
         for (const ls of this.lootStates) {
           if (!ls.active) continue;
-          if (Math.hypot(ls.x - centerX, ls.z - centerZ) > this.laserRadius - 8) continue;
+          if (Math.hypot(ls.x - centerX, ls.z - centerZ) > lootSafeMax) continue;
           const d = Math.hypot(ls.x - f.x, ls.z - f.z);
-          if (d > 78) continue;
+          if (d > 82) continue;
 
           let value = 0;
           if (ls.kind === 'gun' && ls.gunId) {
@@ -3703,9 +3826,9 @@ export class Arena3DEngine {
         if (!hasGun || bestScore < 42) {
           for (const ch of this.chestStates) {
             if (!ch.active) continue;
-            if (Math.hypot(ch.x - centerX, ch.z - centerZ) > this.laserRadius - 8) continue;
+            if (Math.hypot(ch.x - centerX, ch.z - centerZ) > lootSafeMax) continue;
             const d = Math.hypot(ch.x - f.x, ch.z - f.z);
-            if (d > 78) continue;
+            if (d > 82) continue;
             const score = (hasGun ? 48 : 82) - d * 0.6;
             if (score > bestScore) {
               bestScore = score;
@@ -3736,21 +3859,40 @@ export class Arena3DEngine {
     // Heal / Drink Shields behind cover when safe
     if (
       !f.healing &&
+      !isEndgame &&
       (f.hp < f.maxHp * 0.5 || f.shield < 25) &&
-      enemyDist > 14 &&
-      (!hasLoS || enemyDist > 24)
+      enemyDist > 16 &&
+      (!hasLoS || enemyDist > 26)
     ) {
       this.tryStartHeal(f);
     }
 
-    let goalX = f.x;
-    let goalZ = f.z;
-    let moveFactor = 0.9;
+    // Refresh rotating patrol waypoint inside safe zone so no bot EVER freezes
+    const safePatrolRadius = Math.max(4, Math.min(this.laserRadius * 0.68, 52));
+    if (
+      f.aiPatrolTimer <= 0 ||
+      Math.hypot(f.aiPatrolX - f.x, f.aiPatrolZ - f.z) < 3.2 ||
+      Math.hypot(f.aiPatrolX - centerX, f.aiPatrolZ - centerZ) > safePatrolRadius + 4
+    ) {
+      const patrolAngle = Math.random() * Math.PI * 2;
+      const patrolDist = (0.2 + Math.random() * 0.75) * safePatrolRadius;
+      f.aiPatrolX = centerX + Math.cos(patrolAngle) * patrolDist;
+      f.aiPatrolZ = centerZ + Math.sin(patrolAngle) * patrolDist;
+      f.aiPatrolTimer = 2.8 + Math.random() * 3.0;
+    }
+
+    let goalX = f.aiPatrolX;
+    let goalZ = f.aiPatrolZ;
+    let moveFactor = 0.88;
     let targetBuildingId: string | undefined;
 
-    if (distFromCenter > this.laserRadius - 14) {
-      goalX = centerX;
-      goalZ = centerZ;
+    const stormEdgeThreshold = Math.max(5, this.laserRadius * 0.74);
+    if (distFromCenter > stormEdgeThreshold) {
+      // Push inside the safe zone with slight spread so endgame bots don't stack at exact (0,0)
+      const jitterAng = (f.team * 1.9 + this.elapsed * 0.25) % (Math.PI * 2);
+      const jitterR = Math.min(6, Math.max(1.5, this.laserRadius * 0.22));
+      goalX = centerX + Math.cos(jitterAng) * jitterR;
+      goalZ = centerZ + Math.sin(jitterAng) * jitterR;
       moveFactor = 1.0;
     } else if (f.aiChestTargetId && !combatPriority) {
       const targetChest = this.chestStates.find((c) => c.id === f.aiChestTargetId && c.active);
@@ -3780,58 +3922,77 @@ export class Arena3DEngine {
       const effectiveRange = gun ? gun.range : 10;
 
       if (!hasGun || !hasLoS || totalAmmo === 0 || enemyDist > Math.min(effectiveRange * 0.72, 42)) {
-        goalX = enemy.x;
-        goalZ = enemy.z;
+        // Actively close distance while weaving so bots never stall behind buildings
+        goalX = enemy.x + perpX * (isEndgame ? 2.5 : 1.0);
+        goalZ = enemy.z + perpZ * (isEndgame ? 2.5 : 1.0);
         moveFactor = 0.98;
-      } else if (enemyDist <= 5.5) {
-        goalX = f.x + perpX * 6 + dirX * 2.5;
-        goalZ = f.z + perpZ * 6 + dirZ * 2.5;
-        moveFactor = 0.92;
+      } else if (enemyDist <= 6.0) {
+        goalX = f.x + perpX * 8 + dirX * 2.5;
+        goalZ = f.z + perpZ * 8 + dirZ * 2.5;
+        moveFactor = 0.95;
       } else {
-        const engageBand = Math.min(effectiveRange * 0.52, f.aiPolicy === 'hunter' ? 13 : 22);
-        const pushForward = enemyDist > engageBand ? 4.5 : 0;
-        goalX = f.x + perpX * 10 + dirX * pushForward;
-        goalZ = f.z + perpZ * 10 + dirZ * pushForward;
-        moveFactor = 0.9;
+        const engageBand = Math.min(effectiveRange * 0.48, isEndgame ? 11 : f.aiPolicy === 'hunter' ? 13 : 22);
+        const pushForward = enemyDist > engageBand ? 5.5 : 1.5;
+        goalX = f.x + perpX * 11 + dirX * pushForward;
+        goalZ = f.z + perpZ * 11 + dirZ * pushForward;
+        moveFactor = 0.92;
       }
     }
 
     const steered = computeAiSteerPoint(f.x, f.z, goalX, goalZ, targetBuildingId, buildings);
-    const sdx = steered.x - f.x;
-    const sdz = steered.z - f.z;
-    const sDist = Math.hypot(sdx, sdz);
-    if (sDist > 0.45) {
-      const nx = sdx / sDist;
-      const nz = sdz / sDist;
-      const spd = f.stats.speed * speedBonus * moveFactor * (f.healing ? 0.5 : 1);
-      f.vx = f.vx * 0.65 + nx * spd * 0.35;
-      f.vz = f.vz * 0.65 + nz * spd * 0.35;
-      if (!enemy || !hasLoS || enemyDist > 42 || f.aiLootTargetId || f.aiChestTargetId || targetBuildingId) {
-        f.yaw = Math.atan2(nx, nz);
+    let sdx = steered.x - f.x;
+    let sdz = steered.z - f.z;
+    let sDist = Math.hypot(sdx, sdz);
+
+    // Guarantee non-zero desired direction during unstuck recovery or tiny endgame rings
+    if (f.aiUnstuckTimer > 0) {
+      sdx = Math.sin(f.aiUnstuckAngle);
+      sdz = Math.cos(f.aiUnstuckAngle);
+      sDist = 4;
+    } else if (sDist <= 0.6) {
+      sdx = f.aiPatrolX - f.x;
+      sdz = f.aiPatrolZ - f.z;
+      sDist = Math.hypot(sdx, sdz);
+      if (sDist <= 0.6) {
+        const spin = f.team * 1.3 + this.elapsed * 0.8;
+        sdx = Math.cos(spin);
+        sdz = Math.sin(spin);
+        sDist = 2;
       }
+    }
+
+    const nx = sdx / sDist;
+    const nz = sdz / sDist;
+    const spd = f.stats.speed * speedBonus * moveFactor * (f.healing ? 0.52 : 1);
+    const blend = 1 - Math.exp(-8 * dt);
+    f.vx += (nx * spd - f.vx) * blend;
+    f.vz += (nz * spd - f.vz) * blend;
+
+    const faceMoveHeading =
+      !enemy || !hasLoS || enemyDist > 42 || f.aiLootTargetId !== null || f.aiChestTargetId !== null || f.aiUnstuckTimer > 0;
+    if (faceMoveHeading) {
+      f.yaw = Math.atan2(nx, nz);
     }
 
     const movedSinceLast = Math.hypot(f.x - f.aiLastX, f.z - f.aiLastZ);
     f.aiLastX = f.x;
     f.aiLastZ = f.z;
-    if (sDist > 1.5 && movedSinceLast < 0.65 * dt) {
+    if (sDist > 1.2 && movedSinceLast < 0.85 * dt) {
       f.aiStuckTimer += dt;
     } else {
-      f.aiStuckTimer = Math.max(0, f.aiStuckTimer - dt * 2);
+      f.aiStuckTimer = Math.max(0, f.aiStuckTimer - dt * 1.8);
     }
 
-    const nearBuilding = buildings.some(
-      (b) => Math.abs(f.x - b.x) < b.width * 0.5 + 1.8 && Math.abs(f.z - b.z) < b.depth * 0.5 + 1.8,
-    );
-    if (f.aiStuckTimer > 0.45) {
+    if (f.aiStuckTimer > 0.42) {
       f.aiStrafeDir *= -1;
-      if (nearBuilding) {
-        f.vx += -Math.cos(f.yaw) * f.aiStrafeDir * 4.5;
-        f.vz += Math.sin(f.yaw) * f.aiStrafeDir * 4.5;
-      } else if (f.grounded && f.aiJumpCooldown <= 0 && f.aiStuckTimer > 1.2) {
+      const baseHeading = Math.atan2(nx, nz);
+      f.aiUnstuckAngle = baseHeading + f.aiStrafeDir * (Math.PI * 0.42);
+      f.aiUnstuckTimer = 0.85;
+      f.aiPatrolTimer = 0; // force a fresh patrol point next frame
+      if (f.grounded && f.aiJumpCooldown <= 0) {
         f.vy = f.stats.jumpForce;
         f.grounded = false;
-        f.aiJumpCooldown = 3.2;
+        f.aiJumpCooldown = 2.6;
       }
       f.aiStuckTimer = 0;
     }
@@ -4213,10 +4374,17 @@ export class Arena3DEngine {
 
   private projectOpponentTags(local: SimFighter | undefined): NametagProjection[] {
     if (!local || this.mode === 'exhibition') return [];
+    // Rank alive opponents by distance and cap floating HUD tags to nearest 6 so 50-player HUD stays clean & fast
+    const nearest = this.fighters
+      .filter((f) => f.id !== local.id && f.hp > 0 && f.skyPhase !== 'bus')
+      .map((f) => ({ f, dist: Math.hypot(f.x - local.x, f.z - local.z) }))
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, 6);
+
     const tags: NametagProjection[] = [];
-    for (const f of this.fighters) {
-      if (f.id === local.id || f.hp <= 0) continue;
-      const dist = Math.round(Math.hypot(f.x - local.x, f.z - local.z));
+    for (const entry of nearest) {
+      const f = entry.f;
+      const dist = Math.round(entry.dist);
       _projVec.set(f.x, f.y + 2.35, f.z);
       _projVec.project(this.camera);
 

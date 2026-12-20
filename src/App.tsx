@@ -12,6 +12,7 @@ import {
   BOT_SKIN_POOL,
   DEFAULT_LOADOUT,
   GLIDERS,
+  LOCKER_EXTRAS,
   PICKAXES,
   SHADOW_PLAYER_HANDLES,
   createInitialProfile,
@@ -20,6 +21,7 @@ import {
 import {
   appendUniqueChatMessage,
   calculateLevelFromXp,
+  createRoyaleParticipants,
   decodeFightMeDna,
   getBattlePassClaimKey,
   removeFriendRecord,
@@ -99,23 +101,6 @@ function getTabSessionSuffix(): string {
   }
 }
 
-function pickDistinctHandle(seed: number, excludeCallsign: string): string {
-  const upperSelf = excludeCallsign.trim().toUpperCase();
-  for (let offset = 0; offset < SHADOW_PLAYER_HANDLES.length; offset++) {
-    const candidate = SHADOW_PLAYER_HANDLES[(seed + offset) % SHADOW_PLAYER_HANDLES.length];
-    if (candidate.toUpperCase() !== upperSelf) return candidate;
-  }
-  return `RIVAL_${seed}`;
-}
-
-function buildBotLoadout(seed: number): FighterLoadout {
-  return {
-    ...DEFAULT_LOADOUT,
-    skinId: BOT_SKIN_POOL[seed % BOT_SKIN_POOL.length],
-    pickaxeId: PICKAXES[seed % PICKAXES.length].id,
-    gliderId: GLIDERS[seed % GLIDERS.length].id,
-  };
-}
 
 const INITIAL_SNAPSHOT: CombatSnapshot = {
   phase: 'active',
@@ -208,8 +193,8 @@ const INITIAL_SNAPSHOT: CombatSnapshot = {
   opponentTags: [],
   floatingDamage: [],
   killFeed: [],
-  aliveCount: 8,
-  totalFighters: 8,
+  aliveCount: 50,
+  totalFighters: 50,
   kills: 0,
   xpEarned: 0,
   goldEarned: 0,
@@ -235,7 +220,7 @@ export default function App() {
   const [screen, setScreen] = useState<'title' | 'playing'>('title');
   const [lobbyMode, setLobbyMode] = useState<LobbyPlayMode>('battle_royale');
   const [selectedIslandSeed, setSelectedIslandSeed] = useState<number>(1);
-  const [selectedBotCount, setSelectedBotCount] = useState<number>(7);
+  const [selectedBotCount, setSelectedBotCount] = useState<number>(49);
   const [activeMode, setActiveMode] = useState<MatchMode>('exhibition');
   const [paused, setPaused] = useState(false);
   const [outcome, setOutcome] = useState<PostMatchOutcome | null>(null);
@@ -703,28 +688,20 @@ export default function App() {
     ) => {
       const p = profileRef.current;
       const myLvl = calculateLevelFromXp(p.xp).level;
-      const participants: MatchParticipant[] = [
-        {
-          id: p.playerId,
-          callsign: p.callsign,
-          team: 1,
-          isLocalPlayer: true,
-          accountLevel: myLvl,
-          loadout: p.loadout,
-          spawnIndex: 0,
-        },
-      ];
-      for (let i = 1; i <= botCount; i++) {
-        participants.push({
-          id: `island_bot_${islandSeed}_${i}`,
-          callsign: pickDistinctHandle(islandSeed + i * 7 + p.heuristics.matchesLogged, p.callsign),
-          team: i + 1,
-          isLocalPlayer: false,
-          accountLevel: Math.max(1, myLvl + ((i % 5) - 2)),
-          loadout: buildBotLoadout(islandSeed * 5 + i * 11),
-          spawnIndex: i,
-        });
-      }
+      const participants = createRoyaleParticipants({
+        playerId: p.playerId,
+        playerCallsign: p.callsign,
+        playerLevel: myLvl,
+        playerLoadout: p.loadout,
+        islandSeed,
+        botCount,
+        handlePool: SHADOW_PLAYER_HANDLES,
+        seedOffset: p.heuristics.matchesLogged,
+        skinPool: BOT_SKIN_POOL,
+        pickaxePool: PICKAXES.map((px) => px.id),
+        gliderPool: GLIDERS.map((gl) => gl.id),
+        backGearPool: LOCKER_EXTRAS.filter((ex) => ex.category === 'backgear').map((ex) => ex.id),
+      });
       launchMatch(mode, islandSeed, participants, { quickDrop });
     },
     [launchMatch],
@@ -826,7 +803,7 @@ export default function App() {
     if (params.get('autostart') === '1') {
       setShowSplash(false);
       setProfile((prev) => ({ ...prev, onboarded: true, tutorialCompleted: true }));
-      const t = window.setTimeout(() => startRoyaleMode('battle_royale', 1, 5, true), 120);
+      const t = window.setTimeout(() => startRoyaleMode('battle_royale', 1, 49, true), 120);
       return () => window.clearTimeout(t);
     }
   }, [startRoyaleMode]);

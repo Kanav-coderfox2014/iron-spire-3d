@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { VirtualInputState } from '../game/arenaEngine';
 import { ISLAND_POIS, RARITY_COLORS, TUTORIAL_STEPS } from '../game/catalog';
-import { calculateLevelFromXp } from '../game/rules';
+import { calculateLevelFromXp, MAX_STORM_PHASES } from '../game/rules';
 import {
   ChatChannel,
   ChatMessage,
@@ -371,7 +371,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 )}
               </div>
               <div className="flex items-center gap-2 text-[10px] font-mono-tabular text-sky-200 mt-0.5">
-                <span className="text-sky-300 font-bold">STORM {snapshot.stormPhase}/5</span>
+                <span className="text-sky-300 font-bold">STORM {snapshot.stormPhase}/{MAX_STORM_PHASES}</span>
                 <span>+{snapshot.xpEarned} XP</span>
                 {snapshot.reloadMode && (
                   <span className="text-violet-300 font-bold">

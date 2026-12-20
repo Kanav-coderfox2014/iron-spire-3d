@@ -16,6 +16,7 @@ import {
   FighterLoadout,
   FriendRecord,
   GiftItem,
+  GliderId,
   GunDef,
   GunId,
   HarvestNode,
@@ -24,9 +25,11 @@ import {
   HotbarSlot,
   LobbyPlayMode,
   LootSpawn,
+  MapBiome,
   MatchMode,
   MatchParticipant,
   MaterialType,
+  PickaxeId,
   PlayerProfile,
   RarityTier,
   SkinId,
@@ -39,8 +42,8 @@ export const COMPACT_ISLAND_RADIUS = 104;
 export const LASER_START_RADIUS = 178;
 export const COMPACT_LASER_START_RADIUS = 96;
 export const LASER_MIN_RADIUS = 8;
-export const LASER_SHRINK_PER_SEC = 0.72;
-export const COMPACT_LASER_SHRINK_PER_SEC = 0.56;
+export const LASER_SHRINK_PER_SEC = 0.52;
+export const COMPACT_LASER_SHRINK_PER_SEC = 0.44;
 
 export const LOBBY_PLAYABLE_MODES: ReadonlyArray<{
   id: LobbyPlayMode;
@@ -53,22 +56,22 @@ export const LOBBY_PLAYABLE_MODES: ReadonlyArray<{
     id: 'battle_royale',
     title: 'BATTLE ROYALE',
     badge: 'CLASSIC',
-    players: '12 PLAYERS · SOLO',
-    desc: 'Drop from the Battle Bus with only a Pickaxe. Loot chests, harvest mats, build forts, and outlast everyone.',
+    players: '50 PLAYERS · SOLO',
+    desc: 'Drop from the Battle Bus with only a Pickaxe. Loot chests, harvest mats, build forts, and outlast 49 rivals.',
   },
   {
     id: 'zero_build',
     title: 'ZERO BUILD',
     badge: 'NO BUILDING',
-    players: '12 PLAYERS · TACTICAL',
+    players: '50 PLAYERS · TACTICAL',
     desc: 'Pure gunplay, tactical sprint, sliding, and mountain positioning with all player building disabled.',
   },
   {
     id: 'reload',
     title: 'RELOAD',
     badge: 'REBOOT ACTIVE',
-    players: 'FAST ACTION · COMPACT',
-    desc: 'Tighter island showdown where automatic sky-drop Reboots respawn you until the late-game Storm locks!',
+    players: '50 PLAYERS · REBOOT',
+    desc: 'High-stakes island showdown where automatic sky-drop Reboots respawn you until the late-game Storm locks!',
   },
   {
     id: 'tutorial',
@@ -495,6 +498,8 @@ export function computeBattleBusPose(
   return { x, y: 66, z, yaw };
 }
 
+export const MAX_STORM_PHASES = 7;
+
 export function computeStormPhase(
   phase: number,
   islandRadius = OPEN_WORLD_RADIUS,
@@ -509,14 +514,16 @@ export function computeStormPhase(
   phaseDurationSec: number;
   xpBonus: number;
 } {
-  const w = Math.max(1, Math.floor(phase));
-  const maxSafe = Math.max(48, islandRadius - 12);
-  const startRadius = Math.max(36, Math.round(maxSafe * Math.pow(0.84, Math.min(5, w - 1))));
-  const minRadius = Math.max(10, Math.round(startRadius * 0.24));
-  const phaseDurationSec = Math.max(36, 62 - (w - 1) * 4);
-  const shrinkPerSec = Number(((startRadius - minRadius) / phaseDurationSec).toFixed(2));
+  const w = Math.max(1, Math.min(MAX_STORM_PHASES, Math.floor(phase)));
+  const maxSafe = Math.max(52, islandRadius - 10);
+  const startRadius = Math.max(24, Math.round(maxSafe * Math.pow(0.76, w - 1)));
+  const minRadius = w >= MAX_STORM_PHASES ? 8 : Math.max(12, Math.round(maxSafe * Math.pow(0.76, w)));
+  const durationTable = [92, 82, 72, 62, 54, 46, 40];
+  const phaseDurationSec = durationTable[w - 1] ?? 40;
+  const shrinkPerSec = Number((Math.max(4, startRadius - minRadius) / phaseDurationSec).toFixed(2));
   const angle = w * 1.95;
-  const offsetDist = w === 1 ? 0 : Math.min(islandRadius * 0.34, 18 + w * 7);
+  const offsetDist = w === 1 ? 0 : Math.min(islandRadius * 0.30, 12 + w * 6);
+  const damageTable = [1.0, 1.5, 2.5, 3.5, 5.0, 6.5, 8.0];
   return {
     phase: w,
     startRadius,
@@ -524,9 +531,9 @@ export function computeStormPhase(
     shrinkPerSec,
     centerX: Math.round(Math.cos(angle) * offsetDist),
     centerZ: Math.round(Math.sin(angle) * offsetDist),
-    damagePerSec: 2 + (w - 1) * 1.5,
+    damagePerSec: damageTable[w - 1] ?? 8.0,
     phaseDurationSec,
-    xpBonus: 200 + w * 100,
+    xpBonus: 180 + w * 85,
   };
 }
 
@@ -618,8 +625,31 @@ const COMPACT_BUILDING_ANCHORS: BuildingAnchor[] = [
   { id: 'compact_east_depot', name: 'Loot East Boathouse', x: 46, z: -36, w: 18, d: 16, h: 5.6, floors: 1, roofColor: '#7C3AED', wallColor: '#F1F5F9', doorAxis: 'ns', accent: '#A855F7' },
 ];
 
-function getBuildingAnchors(compact: boolean): BuildingAnchor[] {
-  return compact ? COMPACT_BUILDING_ANCHORS : FULL_BUILDING_ANCHORS;
+const DESERT_BUILDING_ANCHORS: BuildingAnchor[] = [
+  { id: 'bldg_north_outpost', name: 'Sandstone Citadel', x: 0, z: -96, w: 22, d: 18, h: 7.2, floors: 2, roofColor: '#B45309', wallColor: '#FDE68A', doorAxis: 'ns', accent: '#F59E0B' },
+  { id: 'bldg_south_barn', name: 'Oasis Market', x: 0, z: 90, w: 22, d: 18, h: 5.8, floors: 1, roofColor: '#0D9488', wallColor: '#FEF3C7', doorAxis: 'ns', accent: '#2DD4BF' },
+  { id: 'bldg_west_lodge', name: 'Mirage Outpost', x: -76, z: -56, w: 19, d: 18, h: 6.2, floors: 2, roofColor: '#C2410C', wallColor: '#FCD34D', doorAxis: 'ew', accent: '#FB923C' },
+  { id: 'bldg_east_depot', name: 'Canyon Spire', x: 76, z: 58, w: 21, d: 18, h: 6.6, floors: 2, roofColor: '#9A3412', wallColor: '#FED7AA', doorAxis: 'ew', accent: '#FBBF24' },
+  { id: 'bldg_nw_cabin', name: 'Dusty Saloon', x: -72, z: 64, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#78350F', wallColor: '#FDE68A', doorAxis: 'ew', accent: '#F97316' },
+  { id: 'bldg_se_bunker', name: 'Sunburst Plaza', x: 68, z: -56, w: 20, d: 18, h: 5.8, floors: 1, roofColor: '#0891B2', wallColor: '#FEF9C3', doorAxis: 'ew', accent: '#22D3EE' },
+  { id: 'bldg_center_ruin', name: 'Mesa Fortress', x: 0, z: 0, w: 24, d: 20, h: 7.8, floors: 3, roofColor: '#B91C1C', wallColor: '#FDBA74', doorAxis: 'ns', accent: '#FACC15' },
+  { id: 'bldg_far_station', name: 'Cactus Ridge', x: -120, z: 4, w: 19, d: 17, h: 5.8, floors: 2, roofColor: '#15803D', wallColor: '#FEF3C7', doorAxis: 'ew', accent: '#4ADE80' },
+  { id: 'bldg_east_station', name: 'Red Rock Manor', x: 120, z: -4, w: 19, d: 17, h: 6.0, floors: 1, roofColor: '#9F1239', wallColor: '#FED7AA', doorAxis: 'ew', accent: '#FB7185' },
+];
+
+const NEON_BUILDING_ANCHORS: BuildingAnchor[] = [
+  { id: 'compact_center_keep', name: 'Reboot Nexus', x: 0, z: 0, w: 22, d: 18, h: 7.2, floors: 2, roofColor: '#0E7490', wallColor: '#1E293B', doorAxis: 'ns', accent: '#22D3EE' },
+  { id: 'compact_north_hall', name: 'Slurp Arcade', x: -34, z: -44, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#A21CAF', wallColor: '#1E1B4B', doorAxis: 'ew', accent: '#F0ABFC' },
+  { id: 'compact_south_hall', name: 'Volt Plaza', x: 34, z: 44, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#4338CA', wallColor: '#0F172A', doorAxis: 'ew', accent: '#38BDF8' },
+  { id: 'compact_west_depot', name: 'Cyber Docks', x: -46, z: 36, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#BE185D', wallColor: '#172554', doorAxis: 'ns', accent: '#F472B6' },
+  { id: 'compact_east_depot', name: 'Synth Tower', x: 46, z: -36, w: 18, d: 16, h: 6.2, floors: 1, roofColor: '#0F766E', wallColor: '#1E1B4B', doorAxis: 'ns', accent: '#2DD4BF' },
+];
+
+function getBuildingAnchors(compact: boolean, biome: MapBiome = compact ? 'neon' : 'emerald'): BuildingAnchor[] {
+  if (compact) {
+    return biome === 'neon' ? NEON_BUILDING_ANCHORS : COMPACT_BUILDING_ANCHORS;
+  }
+  return biome === 'desert' ? DESERT_BUILDING_ANCHORS : FULL_BUILDING_ANCHORS;
 }
 
 export function getTerrainMountains(islandSeed: number, compact = false): TerrainMountain[] {
@@ -754,16 +784,17 @@ function buildBuildingWalls(b: BuildingAnchor, baseY: number): WallSegmentAABB[]
 
 export function generateArenaLayout(
   islandSeed = 1,
-  options?: { compact?: boolean; training?: boolean },
+  options?: { compact?: boolean; training?: boolean; biome?: MapBiome },
 ): ArenaLayout {
   const compact = Boolean(options?.compact);
   const training = Boolean(options?.training);
+  const biome: MapBiome = options?.biome ?? (compact ? 'neon' : 'emerald');
   const worldRadius = compact ? COMPACT_ISLAND_RADIUS : OPEN_WORLD_RADIUS;
   const laserStart = compact ? COMPACT_LASER_START_RADIUS : LASER_START_RADIUS;
   const laserShrink = compact ? COMPACT_LASER_SHRINK_PER_SEC : LASER_SHRINK_PER_SEC;
 
   const mountains = getTerrainMountains(islandSeed, compact);
-  const anchors = getBuildingAnchors(compact);
+  const anchors = getBuildingAnchors(compact, biome);
   const buildings: ArenaBuilding[] = anchors.map((b) => {
     const baseY = getTerrainHeightAt(b.x, b.z, islandSeed, compact);
     const doorways = buildBuildingDoorways(b);
@@ -898,6 +929,39 @@ export function generateArenaLayout(
         { x: 58, z: 50, kind: 'gun', gunId: 'rust_pistol', rarity: 'uncommon', amount: 36 },
       ];
 
+  // Add golden-angle distributed loot ring for 50-player full matches so everyone can arm up cleanly
+  if (!compact) {
+    const extraKinds: Array<LootSpawn['kind']> = [
+      'gun',
+      'gun',
+      'mini_shield',
+      'ammo',
+      'gun',
+      'big_shield',
+      'build_pack',
+      'bandage',
+    ];
+    for (let i = 0; i < 28; i++) {
+      const angle = i * 2.399963 + islandSeed * 0.37;
+      const dist = 36 + ((i * 23) % 116);
+      const lx = Math.round(Math.cos(angle) * dist);
+      const lz = Math.round(Math.sin(angle) * dist);
+      const hitsBuilding = buildings.some(
+        (b) => Math.abs(lx - b.x) < b.width * 0.6 + 3 && Math.abs(lz - b.z) < b.depth * 0.6 + 3,
+      );
+      if (hitsBuilding) continue;
+      const kind = extraKinds[i % extraKinds.length];
+      fieldCoords.push({
+        x: lx,
+        z: lz,
+        kind,
+        gunId: kind === 'gun' ? gunCycle[(i + islandSeed) % gunCycle.length] : undefined,
+        rarity: rarityCycle[(i + islandSeed) % rarityCycle.length],
+        amount: kind === 'ammo' ? 32 : kind === 'build_pack' ? 75 : kind === 'mini_shield' ? 3 : kind === 'gun' ? 36 : 2,
+      });
+    }
+  }
+
   // Training Island places starter floor guns, minis, and a chest near player spawn (-62, -58)
   if (training) {
     fieldCoords.push(
@@ -997,6 +1061,14 @@ export function generateArenaLayout(
         { x: 122, z: -84 },
         { x: -24, z: -142 },
         { x: 24, z: 142 },
+        ...Array.from({ length: 44 }, (_, i) => {
+          const angle = i * 2.399963 + 0.5;
+          const dist = 54 + ((i * 19) % 98);
+          return {
+            x: Math.round(Math.cos(angle) * dist),
+            z: Math.round(Math.sin(angle) * dist),
+          };
+        }),
       ];
 
   const spawnPoints = rawSpawns.map((s) => ({
@@ -1009,6 +1081,7 @@ export function generateArenaLayout(
   return {
     islandSeed,
     compact,
+    biome,
     radius: worldRadius,
     laserStartRadius: laserStart,
     laserMinRadius: LASER_MIN_RADIUS,
@@ -1959,6 +2032,93 @@ export function sanitizeMatchParticipants(
   }
 
   return result;
+}
+
+export function createRoyaleParticipants(params: {
+  playerId: string;
+  playerCallsign: string;
+  playerLevel: number;
+  playerLoadout: FighterLoadout;
+  islandSeed: number;
+  botCount: number;
+  handlePool: ReadonlyArray<string>;
+  seedOffset?: number;
+  skinPool?: ReadonlyArray<SkinId>;
+  pickaxePool?: ReadonlyArray<PickaxeId>;
+  gliderPool?: ReadonlyArray<GliderId>;
+  backGearPool?: ReadonlyArray<string>;
+}): MatchParticipant[] {
+  const safeLoadout = sanitizeLoadout(params.playerLoadout);
+  const usedNames = new Set<string>([params.playerCallsign.trim().toUpperCase()]);
+  const count = Math.max(1, Math.floor(params.botCount));
+  const poolLen = params.handlePool.length;
+  const offset = Math.max(0, Math.floor(params.seedOffset ?? 0));
+  const skinPool = params.skinPool?.length ? params.skinPool : undefined;
+  const pickPool = params.pickaxePool?.length ? params.pickaxePool : undefined;
+  const gliderPool = params.gliderPool?.length ? params.gliderPool : undefined;
+  const backPool = params.backGearPool?.length ? params.backGearPool : undefined;
+
+  const participants: MatchParticipant[] = [
+    {
+      id: params.playerId,
+      callsign: params.playerCallsign,
+      team: 1,
+      isLocalPlayer: true,
+      accountLevel: params.playerLevel,
+      loadout: { ...safeLoadout },
+      spawnIndex: 0,
+    },
+  ];
+
+  for (let i = 1; i <= count; i++) {
+    let chosen = '';
+    if (poolLen > 0) {
+      const startIdx = (params.islandSeed + i * 7 + offset) % poolLen;
+      for (let step = 0; step < poolLen; step++) {
+        const candidate = params.handlePool[(startIdx + step) % poolLen];
+        const key = candidate.trim().toUpperCase();
+        if (key && !usedNames.has(key)) {
+          chosen = candidate;
+          usedNames.add(key);
+          break;
+        }
+      }
+    }
+    if (!chosen) {
+      let suffix = i;
+      while (usedNames.has(`PLAYER_${suffix}`)) suffix += 1;
+      chosen = `Player_${suffix}`;
+      usedNames.add(chosen.toUpperCase());
+    }
+
+    const botLoadout: FighterLoadout = skinPool
+      ? sanitizeLoadout({
+          ...safeLoadout,
+          skinId: skinPool[(i * 5 + params.islandSeed * 3 + offset) % skinPool.length],
+          pickaxeId: pickPool
+            ? pickPool[(i * 3 + params.islandSeed + offset) % pickPool.length]
+            : safeLoadout.pickaxeId,
+          gliderId: gliderPool
+            ? gliderPool[(i * 2 + params.islandSeed + offset) % gliderPool.length]
+            : safeLoadout.gliderId,
+          backGearId: backPool
+            ? backPool[(i * 3 + offset) % backPool.length]
+            : safeLoadout.backGearId,
+        })
+      : { ...safeLoadout };
+
+    participants.push({
+      id: `island_bot_${params.islandSeed}_${i}`,
+      callsign: chosen,
+      team: i + 1,
+      isLocalPlayer: false,
+      accountLevel: Math.max(1, params.playerLevel + ((i % 7) - 3)),
+      loadout: botLoadout,
+      spawnIndex: i,
+    });
+  }
+
+  return participants;
 }
 
 export function removeFriendRecord(friends: FriendRecord[], targetPlayerId: string): FriendRecord[] {

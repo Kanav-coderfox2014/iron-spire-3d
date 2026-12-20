@@ -52,22 +52,23 @@
       "playerId": "p_mxt2zpas_a5l6",
       "friendCode": "FN-1191",
       "callsign": "0WNER_87",
-      "accountLevel": 7,
+      "accountLevel": 11,
       "loadout": {
         "skinId": "peely",
         "pickaxeId": "px_gold_crow",
-        "gliderId": "gl_victory_umbrella",
-        "backGearId": "bg_blade_rack",
+        "gliderId": "gl_gold_sovereign",
+        "backGearId": "bg_cape_shroud",
         "auraId": "aura_ember",
-        "emoteId": "em_floss"
+        "emoteId": "em_takel"
       },
       "friends": [
         "island_bot_2_3",
         "p_mxu5jkei_ld1p",
         "p_mxu5jw4c_boom",
-        "p_mxub8s8y_suui"
+        "p_mxub8s8y_suui",
+        "p_mxvtcdg8_ay7l"
       ],
-      "updatedAt": 1797679941455
+      "updatedAt": 1797769390396
     },
     "p_mxu549e6_bsvf": {
       "playerId": "p_mxu549e6_bsvf",
@@ -550,6 +551,54 @@
       },
       "friends": [],
       "updatedAt": 1797679947568
+    },
+    "p_mxvdjowe_2ujp": {
+      "playerId": "p_mxvdjowe_2ujp",
+      "friendCode": "FN-4435",
+      "callsign": "JONESY_01",
+      "accountLevel": 1,
+      "loadout": {
+        "skinId": "jonesy_default",
+        "pickaxeId": "px_default",
+        "gliderId": "gl_blue_cruiser",
+        "backGearId": "bg_none",
+        "auraId": "aura_none",
+        "emoteId": "em_boogie"
+      },
+      "friends": [],
+      "updatedAt": 1797742637313
+    },
+    "p_mxvdoe4f_joni": {
+      "playerId": "p_mxvdoe4f_joni",
+      "friendCode": "FN-1848",
+      "callsign": "JONESY_01",
+      "accountLevel": 1,
+      "loadout": {
+        "skinId": "jonesy_default",
+        "pickaxeId": "px_default",
+        "gliderId": "gl_blue_cruiser",
+        "backGearId": "bg_none",
+        "auraId": "aura_none",
+        "emoteId": "em_boogie"
+      },
+      "friends": [],
+      "updatedAt": 1797742856729
+    },
+    "p_mxvtcdg8_ay7l": {
+      "playerId": "p_mxvtcdg8_ay7l",
+      "friendCode": "FN-5220",
+      "callsign": "JONESY_01",
+      "accountLevel": 1,
+      "loadout": {
+        "skinId": "peely",
+        "pickaxeId": "px_default",
+        "gliderId": "gl_blue_cruiser",
+        "backGearId": "bg_none",
+        "auraId": "aura_none",
+        "emoteId": "em_boogie"
+      },
+      "friends": [],
+      "updatedAt": 1797769648054
     }
   },
   "gifts": []

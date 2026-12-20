@@ -96,23 +96,23 @@ const DISCOVER_MODES: Array<{
   {
     id: 'battle_royale',
     title: 'BATTLE ROYALE',
-    subtitle: 'Battle Bus drop · Loot guns & harvest mats to build cover',
-    badge: '100-Style Island · Build On',
+    subtitle: 'Emerald Island · Battle Bus drop, loot guns & build cover',
+    badge: '50 Players · Emerald Island',
     accent: 'from-[#1D4ED8] to-[#0E245E]',
   },
   {
     id: 'zero_build',
     title: 'ZERO BUILD',
-    subtitle: 'Pure gunplay & tactical mobility across Fortnite POIs',
-    badge: 'No Building · Fast Rotations',
-    accent: 'from-[#0369A1] to-[#0B224B]',
+    subtitle: 'Sunburst Mesa · Desert dunes, oasis lagoon & pure gunplay',
+    badge: '50 Players · Sunburst Mesa',
+    accent: 'from-[#B45309] to-[#451A03]',
   },
   {
     id: 'reload',
     title: 'RELOAD',
-    subtitle: 'Compact action · Reboot Van revives you while active',
-    badge: '2 Reboots · Fast Respawn',
-    accent: 'from-[#6D28D9] to-[#1E1B4B]',
+    subtitle: 'Neon Slurp District · Cyber twilight skyline & 2 Reboots',
+    badge: '50 Players · Neon District',
+    accent: 'from-[#7E22CE] to-[#1E1B4B]',
   },
   {
     id: 'tutorial',
@@ -569,9 +569,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     onChange={(e) => onSelectBotCount(Number(e.target.value))}
                     className="w-full rounded-lg border border-sky-400/30 bg-[#0D2154] px-2 py-1 text-xs font-semibold text-white"
                   >
-                    <option value={3}>4 Players (Solo Quick)</option>
-                    <option value={7}>8 Players (Standard)</option>
-                    <option value={11}>12 Players (Full Island)</option>
+                    <option value={49}>50 Players (Full Royale)</option>
+                    <option value={19}>20 Players (Quick Match)</option>
+                    <option value={7}>8 Players (Skirmish)</option>
                   </select>
                 </div>
               </div>

@@ -742,15 +742,57 @@ export function createWholeSkinSuitTexture(
     ctx.fillStyle = 'rgba(0,0,0,0.28)';
     ctx.fillRect(126, 0, 4, 256);
   } else if (skinId === 'peely') {
-    // Ripened banana peel texture with subtle longitudinal ridges & brown freckles
+    // Agent Peely: Ripe yellow banana peel upper canvas + sleek black tuxedo suit & white dress shirt
+    ctx.fillStyle = '#FACC15';
+    ctx.fillRect(0, 0, 256, 256);
     ctx.fillStyle = '#EAB308';
     for (let x = 24; x < 256; x += 64) {
       ctx.fillRect(x, 0, 4, 256);
     }
-    ctx.fillStyle = 'rgba(113, 63, 18, 0.35)';
-    for (let i = 0; i < 18; i++) {
+    // Tailored black tuxedo jacket over lower torso (u=0.5 front at x=128)
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(0, 128, 256, 128);
+    // Crisp white dress shirt V-front
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath();
+    ctx.moveTo(96, 128);
+    ctx.lineTo(160, 128);
+    ctx.lineTo(128, 224);
+    ctx.closePath();
+    ctx.fill();
+    // Black satin lapels
+    ctx.strokeStyle = '#030712';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(92, 128);
+    ctx.lineTo(128, 228);
+    ctx.lineTo(164, 128);
+    ctx.stroke();
+    // Bow tie & buttons
+    ctx.fillStyle = '#09090B';
+    ctx.beginPath();
+    ctx.moveTo(114, 138);
+    ctx.lineTo(128, 146);
+    ctx.lineTo(114, 154);
+    ctx.closePath();
+    ctx.moveTo(142, 138);
+    ctx.lineTo(128, 146);
+    ctx.lineTo(142, 154);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#F59E0B';
+    ctx.fillRect(166, 156, 18, 5); // gold pocket square stripe
+    ctx.fillStyle = '#111827';
+    for (const by of [172, 190, 208]) {
       ctx.beginPath();
-      ctx.arc((i * 47) % 240 + 8, (i * 73) % 230 + 12, 3.2, 0, Math.PI * 2);
+      ctx.arc(128, by, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Subtle ripened banana spots on upper yellow head area
+    ctx.fillStyle = 'rgba(113, 63, 18, 0.32)';
+    for (let i = 0; i < 10; i++) {
+      ctx.beginPath();
+      ctx.arc((i * 53) % 236 + 10, (i * 29) % 108 + 10, 2.8, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (skinId === 'blue_squire' || skinId === 'black_knight') {

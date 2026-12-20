@@ -113,7 +113,38 @@ function createBeveledPlateGeometry(w: number, h: number, d: number, bevel = 0.0
   return geo;
 }
 
-export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
+const _suitTexCache = new Map<string, THREE.CanvasTexture>();
+const _tattooTexCache = new Map<string, THREE.CanvasTexture>();
+
+function getCachedSuitTexture(
+  skinId: FighterLoadout['skinId'],
+  primary: string,
+  secondary: string,
+  accent: string,
+): THREE.CanvasTexture {
+  const key = `${skinId}|${primary}|${secondary}|${accent}`;
+  let tex = _suitTexCache.get(key);
+  if (!tex) {
+    tex = createWholeSkinSuitTexture(skinId, primary, secondary, accent);
+    _suitTexCache.set(key, tex);
+  }
+  return tex;
+}
+
+function getCachedTattooTexture(skinTone: string): THREE.CanvasTexture {
+  let tex = _tattooTexCache.get(skinTone);
+  if (!tex) {
+    tex = createArmTattooTexture(skinTone);
+    _tattooTexCache.set(skinTone, tex);
+  }
+  return tex;
+}
+
+export function buildFighterRig3D(
+  loadout: FighterLoadout,
+  options?: { castShadows?: boolean },
+): FighterRig3D {
+  const enableShadows = options?.castShadows !== false;
   const skin = getSkinDef(loadout.skinId);
   const isPeely = skin.id === 'peely';
   const isKnight = skin.id === 'blue_squire' || skin.id === 'black_knight';
@@ -141,8 +172,8 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
     return m;
   };
 
-  const suitTex = createWholeSkinSuitTexture(skin.id, skin.primary, skin.secondary, skin.accent);
-  textures.push(suitTex);
+  // Shared cached texture so 50 identical-skin rigs upload only ONE GPU texture
+  const suitTex = getCachedSuitTexture(skin.id, skin.primary, skin.secondary, skin.accent);
 
   const actualFaceSkinTone = skin.id === 'midas' ? '#E4C7B2' : skin.skinTone;
   const skinMat = trackMat(
@@ -157,8 +188,7 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
 
   let tattooArmMat: THREE.MeshStandardMaterial | null = null;
   if (skin.id === 'jonesy_default' || skin.id === 'stw_commando' || skin.id === 'midas') {
-    const tattooTex = createArmTattooTexture(actualFaceSkinTone);
-    textures.push(tattooTex);
+    const tattooTex = getCachedTattooTexture(actualFaceSkinTone);
     tattooArmMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: '#FFFFFF',
@@ -185,9 +215,9 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
 
   const sleeveMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: skin.id === 'midas' ? '#F8FAFC' : skin.primary,
-      roughness: isArmored ? 0.34 : 0.62,
-      metalness: isArmored ? 0.48 : 0.08,
+      color: skin.id === 'midas' ? '#F8FAFC' : isPeely ? '#111827' : skin.primary,
+      roughness: isArmored ? 0.34 : isPeely ? 0.42 : 0.62,
+      metalness: isArmored ? 0.48 : isPeely ? 0.14 : 0.08,
       ...(skin.id === 'galaxy' ? { emissive: '#4C1D95', emissiveIntensity: 0.32 } : {}),
     }),
   );
@@ -214,10 +244,10 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
           : skin.id === 'azure_mystic'
           ? '#F1F5F9'
           : isPeely
-          ? skin.primary
+          ? '#111827'
           : skin.secondary,
-      roughness: isArmored ? 0.38 : 0.72,
-      metalness: isArmored ? 0.4 : 0.05,
+      roughness: isArmored ? 0.38 : isPeely ? 0.44 : 0.72,
+      metalness: isArmored ? 0.4 : isPeely ? 0.12 : 0.05,
       bumpMap: carbonBump,
       bumpScale: 0.014,
     }),
@@ -257,6 +287,8 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
       color:
         skin.id === 'midas'
           ? '#111827'
+          : isPeely
+          ? '#09090B'
           : skin.id === 'brite_bomber'
           ? '#EC4899'
           : skin.id === 'jonesy_default'
@@ -266,14 +298,19 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
           : skin.id === 'crimson_vanguard'
           ? '#B91C1C'
           : skin.secondary,
-      roughness: 0.52,
-      metalness: isArmored ? 0.45 : 0.12,
+      roughness: isPeely ? 0.24 : 0.52,
+      metalness: isArmored ? 0.45 : isPeely ? 0.15 : 0.12,
     }),
   );
 
   const shoeSoleMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: skin.id === 'citadel_warden' ? '#EC4899' : skin.id === 'jonesy_default' ? '#1E293B' : '#F8FAFC',
+      color:
+        skin.id === 'citadel_warden'
+          ? '#EC4899'
+          : skin.id === 'jonesy_default' || isPeely
+          ? '#1E293B'
+          : '#F8FAFC',
       roughness: 0.55,
       metalness: 0.04,
     }),
@@ -346,22 +383,80 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
   bodyPivot.add(torso);
 
   if (isPeely) {
-    // Iconic curved full-body Banana silhouette + 4 peeled collar flaps!
-    const bananaBody = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.185, 0.74, 8, 16)), suitMat);
-    bananaBody.position.set(0, 0.46, 0.0);
+    // Agent Peely (Officer Peels): ripe yellow banana torso in tailored black tuxedo jacket,
+    // crisp white pleated dress shirt V-front, satin lapels, black bow tie & gold pocket square
+    const bananaBody = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.185, 0.76, 8, 16)), suitMat);
+    bananaBody.position.set(0, 0.47, 0.0);
+    bananaBody.rotation.y = Math.PI;
     bananaBody.scale.set(1.0, 1.0, 0.92);
     bananaBody.castShadow = true;
     torso.add(bananaBody);
 
-    const peelFlapGeo = trackGeo(createBeveledPlateGeometry(0.11, 0.16, 0.024, 0.006));
-    for (let f = 0; f < 4; f++) {
-      const ang = (f / 4) * Math.PI * 2 + Math.PI * 0.25;
-      const flap = new THREE.Mesh(peelFlapGeo, suitMat);
-      flap.position.set(Math.sin(ang) * 0.145, 0.92, Math.cos(ang) * 0.135);
-      flap.rotation.y = ang;
-      flap.rotation.x = 0.95;
-      torso.add(flap);
+    const tuxMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.36, metalness: 0.16 }),
+    );
+    const lapelMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#09090B', roughness: 0.22, metalness: 0.28 }),
+    );
+    const shirtMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.55, metalness: 0.02 }),
+    );
+
+    // Sculpted tuxedo jacket wrap around lower torso
+    const tuxJacket = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.188, 0.172, 0.48, 16)), tuxMat);
+    tuxJacket.scale.set(1.04, 1, 0.95);
+    tuxJacket.position.set(0, 0.22, 0);
+    tuxJacket.castShadow = true;
+    torso.add(tuxJacket);
+
+    // Crisp white dress shirt V-front insert
+    const shirtV = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.092, 0.27, 4)), shirtMat);
+    shirtV.scale.set(1.05, 1, 0.32);
+    shirtV.rotation.set(0, Math.PI * 0.25, Math.PI);
+    shirtV.position.set(0, 0.335, 0.166);
+    torso.add(shirtV);
+
+    // Satin tuxedo lapels framing shirt V-front
+    for (const s of [-1, 1] as const) {
+      const lapel = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.042, 0.25, 0.024, 0.005)), lapelMat);
+      lapel.position.set(s * 0.056, 0.335, 0.168);
+      lapel.rotation.set(-0.04, s * -0.18, s * -0.26);
+      torso.add(lapel);
     }
+
+    // 3D black bow tie (knot + left/right wings)
+    const bowKnot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, 0.022, 0.024)), lapelMat);
+    bowKnot.position.set(0, 0.435, 0.185);
+    const bowWingGeo = trackGeo(new THREE.ConeGeometry(0.026, 0.048, 4));
+    const bowL = new THREE.Mesh(bowWingGeo, lapelMat);
+    bowL.position.set(-0.032, 0.435, 0.183);
+    bowL.rotation.z = -Math.PI / 2;
+    const bowR = new THREE.Mesh(bowWingGeo, lapelMat);
+    bowR.position.set(0.032, 0.435, 0.183);
+    bowR.rotation.z = Math.PI / 2;
+    torso.add(bowKnot, bowL, bowR);
+
+    // Gold pocket square + lapel pin + twin suit buttons
+    const pocketSquare = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.044, 0.022, 0.014)), goldHandMat);
+    pocketSquare.position.set(0.105, 0.34, 0.165);
+    pocketSquare.rotation.z = -0.14;
+    const lapelPin = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.01, 8, 8)), goldHandMat);
+    lapelPin.position.set(-0.072, 0.38, 0.182);
+    torso.add(pocketSquare, lapelPin);
+
+    for (const by of [0.19, 0.12]) {
+      const btn = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.014, 8)), goldHandMat);
+      btn.rotation.x = Math.PI / 2;
+      btn.position.set(0, by, 0.175);
+      torso.add(btn);
+    }
+
+    // Subtle shoulder jacket pad collar around upper banana waist line
+    const tuxTrim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.186, 0.016, 8, 18)), lapelMat);
+    tuxTrim.rotation.x = Math.PI / 2;
+    tuxTrim.scale.set(1.03, 0.94, 1);
+    tuxTrim.position.set(0, 0.455, 0);
+    torso.add(tuxTrim);
   } else {
     const upperTorsoMesh = new THREE.Mesh(trackGeo(createHumanTorsoGeometry()), suitMat);
     // LatheGeometry places u=0.5 (x=128 canvas center) at -Z; rotate PI so chest emblems face +Z front
@@ -467,26 +562,29 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
 
   const headRadius = 0.13;
   if (isPeely) {
-    // Peely banana crown + brown stem + cartoon face directly on banana body
-    const topCone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.14, 0.26, 12)), suitMat);
-    topCone.position.set(0, 0.34, -0.02);
-    topCone.rotation.x = -0.22;
+    // Agent Peely curved banana crown + dark brown stem + suave angled eyebrows & confident smirk
+    const topCone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.145, 0.28, 12)), suitMat);
+    topCone.position.set(0, 0.35, -0.02);
+    topCone.rotation.x = -0.24;
     const stem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.045, 0.11, 8)), hairMat);
-    stem.position.set(0, 0.47, -0.06);
-    stem.rotation.x = -0.28;
+    stem.position.set(0, 0.485, -0.064);
+    stem.rotation.x = -0.3;
     headGroup.add(topCone, stem);
 
     for (const side of [-1, 1] as const) {
-      const pEye = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.028, 12, 10)), darkMat);
-      pEye.scale.set(0.92, 1.18, 0.55);
-      pEye.position.set(side * 0.048, 0.16, 0.175);
-      const pCatch = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0065, 8, 8)), scleraMat);
-      pCatch.position.set(side * 0.048 + 0.007, 0.168, 0.19);
-      headGroup.add(pEye, pCatch);
+      const pEye = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.026, 12, 10)), darkMat);
+      pEye.scale.set(0.95, 1.15, 0.55);
+      pEye.position.set(side * 0.048, 0.175, 0.174);
+      const pCatch = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0068, 8, 8)), scleraMat);
+      pCatch.position.set(side * 0.048 + 0.007, 0.184, 0.19);
+      const pBrow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.046, 0.011, 0.014)), darkMat);
+      pBrow.position.set(side * 0.049, 0.214, 0.182);
+      pBrow.rotation.z = side * -0.18;
+      headGroup.add(pEye, pCatch, pBrow);
     }
-    const smile = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.036, 0.007, 6, 14, Math.PI)), darkMat);
-    smile.rotation.z = Math.PI;
-    smile.position.set(0, 0.1, 0.18);
+    const smile = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.034, 0.0068, 6, 14, Math.PI * 0.85)), darkMat);
+    smile.rotation.z = Math.PI + 0.28;
+    smile.position.set(0.004, 0.118, 0.178);
     headGroup.add(smile);
   } else {
     const neck = new THREE.Mesh(
@@ -973,9 +1071,19 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
     lowerArm.castShadow = true;
     forearm.add(lowerArm);
 
-    const wristBand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.041, 0.038, 0.052, 12)), gloveMat);
+    const wristBand = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.041, 0.038, 0.052, 12)),
+      isPeely ? scleraMat : gloveMat,
+    );
     wristBand.position.y = -0.185;
     forearm.add(wristBand);
+
+    // Agent Peely gold cufflink dot on white dress shirt cuff
+    if (isPeely) {
+      const cufflink = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.009, 8, 8)), goldHandMat);
+      cufflink.position.set(side * 0.04, -0.186, 0.01);
+      forearm.add(cufflink);
+    }
 
     // Jonesy's glowing cyan wrist communicator bracer on right forearm
     if (skin.id === 'jonesy_default' && isRightArm) {
@@ -992,6 +1100,8 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
     const handMat =
       skin.id === 'midas'
         ? goldHandMat
+        : isPeely
+        ? skinMat
         : skin.id === 'jonesy_default'
         ? gloveMat
         : isArmored || skin.id === 'paragon_cape'
@@ -1228,11 +1338,7 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
     const kneeCap = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.062, 12, 10)), pantsMat);
     shin.add(kneeCap);
 
-    if (isPeely) {
-      const peelKnee = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.044, 0.044, 0.022, 0.006)), hairMat);
-      peelKnee.position.set(0, 0.004, 0.052);
-      shin.add(peelKnee);
-    } else if (skin.id === 'stw_commando' || isCrimsonArmor) {
+    if (skin.id === 'stw_commando' || isCrimsonArmor) {
       const padMat = isCrimsonArmor ? goldHandMat : darkMat;
       const kneePad = new THREE.Mesh(trackGeo(createBeveledPlateGeometry(0.076, 0.074, 0.032, 0.012)), padMat);
       kneePad.position.set(0, 0.002, 0.05);
@@ -1393,6 +1499,14 @@ export function buildFighterRig3D(loadout: FighterLoadout): FighterRig3D {
       textures.forEach((t) => t.dispose());
     },
   };
+
+  if (!enableShadows) {
+    root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        obj.castShadow = false;
+      }
+    });
+  }
 
   return rig;
 }

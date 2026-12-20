@@ -16,6 +16,7 @@ import {
   computeReloadRebootState,
   computeStormPhase,
   createEmptyStarterHotbar,
+  createRoyaleParticipants,
   createStartingCombatState,
   cycleBuildMaterialOrder,
   cycleBuildShape,
@@ -32,6 +33,7 @@ import {
   getTerrainHeightAt,
   hasLineOfSight,
   LOBBY_PLAYABLE_MODES,
+  MAX_STORM_PHASES,
   performMagReload,
   removeFriendRecord,
   resolveBuildPieceHorizontal,
@@ -46,10 +48,13 @@ import {
 } from './rules';
 import {
   BATTLE_PASS_TIERS,
+  BOT_SKIN_POOL,
   createInitialProfile,
   getMonthlyBattlePassSeason,
+  GLIDERS,
   GUN_CATALOG,
   PICKAXES,
+  SHADOW_PLAYER_HANDLES,
   SKIN_CATALOG,
 } from './catalog';
 
@@ -437,4 +442,85 @@ test('Build shape cycling (N) and material cycling (V) follow exact order, and c
   assert.equal(list[0].id, 'm2');
   assert.equal(list[1].id, 'm3');
 });
+
+test('50-player royale gives every player a unique name and diverse bot skins', () => {
+  const playerLoadout = {
+    skinId: 'midas' as const,
+    pickaxeId: 'px_gold_crow' as const,
+    gliderId: 'gl_gold_sovereign' as const,
+    backGearId: 'bg_cape_shroud' as const,
+    auraId: 'aura_sovereign' as const,
+    emoteId: 'em_floss' as const,
+  };
+  const parts = createRoyaleParticipants({
+    playerId: 'local_p1',
+    playerCallsign: 'TiltedKing',
+    playerLevel: 12,
+    playerLoadout,
+    islandSeed: 3,
+    botCount: 49,
+    handlePool: SHADOW_PLAYER_HANDLES,
+    seedOffset: 2,
+    skinPool: BOT_SKIN_POOL,
+    pickaxePool: PICKAXES.map((p) => p.id),
+    gliderPool: GLIDERS.map((g) => g.id),
+  });
+
+  assert.equal(parts.length, 50);
+  const nameSet = new Set(parts.map((p) => p.callsign.trim().toUpperCase()));
+  assert.equal(nameSet.size, 50);
+  assert.equal(parts[0].isLocalPlayer, true);
+  assert.deepEqual(parts[0].loadout, playerLoadout);
+  const botSkins = new Set(parts.slice(1).map((p) => p.loadout.skinId));
+  assert.ok(botSkins.size >= 10, `Expected diverse bot skins, got ${botSkins.size}`);
+  assert.ok(botSkins.has('peely'), 'Expected Agent Peely (peely) in bot skin pool');
+});
+
+test('Agent Peely replaces Peely and Battle Royale, Zero Build, and Reload generate 3 distinct maps', () => {
+  const peelyDef = SKIN_CATALOG.find((s) => s.id === 'peely');
+  assert.ok(peelyDef);
+  assert.equal(peelyDef.name, 'Agent Peely');
+
+  const emerald = generateArenaLayout(2, { compact: false, biome: 'emerald' });
+  const desert = generateArenaLayout(2, { compact: false, biome: 'desert' });
+  const neon = generateArenaLayout(2, { compact: true, biome: 'neon' });
+
+  assert.equal(emerald.biome, 'emerald');
+  assert.equal(desert.biome, 'desert');
+  assert.equal(neon.biome, 'neon');
+
+  const emeraldNames = new Set(emerald.buildings.map((b) => b.name));
+  const desertNames = new Set(desert.buildings.map((b) => b.name));
+  const neonNames = new Set(neon.buildings.map((b) => b.name));
+
+  for (const name of desertNames) {
+    assert.ok(!emeraldNames.has(name), `Desert POI "${name}" should differ from Emerald Island`);
+  }
+  for (const name of neonNames) {
+    assert.ok(!emeraldNames.has(name), `Neon POI "${name}" should differ from Emerald Island`);
+    assert.ok(!desertNames.has(name), `Neon POI "${name}" should differ from Desert map`);
+  }
+});
+
+test('7-phase longer Storm schedule and 50-player island loot/spawn distribution scale properly', () => {
+  assert.equal(MAX_STORM_PHASES, 7);
+  const p1 = computeStormPhase(1, 185);
+  const p4 = computeStormPhase(4, 185);
+  const p7 = computeStormPhase(7, 185);
+
+  assert.ok(p1.phaseDurationSec >= 90);
+  assert.equal(p1.damagePerSec, 1.0);
+  assert.ok(p4.startRadius < p1.startRadius && p7.startRadius < p4.startRadius);
+  assert.ok(p7.damagePerSec > p4.damagePerSec && p4.damagePerSec > p1.damagePerSec);
+  const totalStormDuration = Array.from({ length: MAX_STORM_PHASES }, (_, i) =>
+    computeStormPhase(i + 1, 185).phaseDurationSec,
+  ).reduce((sum, s) => sum + s, 0);
+  assert.ok(totalStormDuration >= 420);
+
+  const full = generateArenaLayout(2, { compact: false });
+  assert.ok(full.lootSpawns.length >= 65);
+  assert.ok(full.spawnPoints.length >= 50);
+  assert.ok(LOBBY_PLAYABLE_MODES.slice(0, 3).every((m) => m.players.includes('50')));
+});
+
 

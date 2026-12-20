@@ -86,22 +86,32 @@ export const FighterAvatar: React.FC<FighterAvatarProps> = ({
           <rect x="22" y="53" width="20" height="4" rx="1.5" fill="#F59E0B" />
         </>
       )}
-      {skin.id !== 'jonesy_default' && skin.id !== 'midas' && skin.id !== 'crimson_vanguard' && (
+      {skin.id === 'peely' && (
+        <>
+          <path d="M11 59 C13 43, 21 39, 32 39 C43 39, 51 43, 53 59 Z" fill="#111827" stroke="#030712" strokeWidth="1.2" />
+          <path d="M24 39 L40 39 L32 54 Z" fill="#F8FAFC" />
+          <polygon points="27,41 32,44 27,47" fill="#09090B" />
+          <polygon points="37,41 32,44 37,47" fill="#09090B" />
+          <rect x="41" y="49" width="6" height="2.4" rx="0.6" fill="#F59E0B" />
+        </>
+      )}
+      {skin.id !== 'jonesy_default' && skin.id !== 'midas' && skin.id !== 'crimson_vanguard' && skin.id !== 'peely' && (
         <path d="M23 40 L32 51 L41 40 Z" fill={skin.secondary} />
       )}
 
-      {/* Head / Peely / Helmet */}
+      {/* Head / Agent Peely / Helmet */}
       {skin.id === 'peely' ? (
         <>
           <rect x="30" y="5" width="4" height="6" rx="1" fill="#713F12" />
           <path
-            d="M24 12 C27 7, 37 7, 40 13 L42 38 C42 42, 22 42, 22 38 Z"
-            fill={skin.primary}
+            d="M24 12 C27 7, 37 7, 40 13 L42 39 C42 41, 22 41, 22 39 Z"
+            fill="#FACC15"
             stroke="#CA8A04"
             strokeWidth="1.5"
           />
-          <path d="M22 36 L17 42 L24 41 Z" fill="#FACC15" />
-          <path d="M42 36 L47 42 L40 41 Z" fill="#FACC15" />
+          <circle cx="28" cy="25" r="2.2" fill="#0F172A" />
+          <circle cx="36" cy="25" r="2.2" fill="#0F172A" />
+          <path d="M27 31 Q32 35 37 31" stroke="#0F172A" strokeWidth="1.6" fill="none" strokeLinecap="round" />
         </>
       ) : (
         <ellipse

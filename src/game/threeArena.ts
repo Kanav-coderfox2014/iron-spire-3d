@@ -18,7 +18,7 @@ import {
   getTreeBarkTexture,
   getWoodenPorchTexture,
 } from './threeTextures';
-import { ArenaLayout, BuildShape, BuiltWallSegment, HarvestNode, LootKind, LootSpawn, RarityTier } from './types';
+import { ArenaLayout, BuildShape, BuiltWallSegment, HarvestNode, LootKind, LootSpawn, MapBiome, RarityTier } from './types';
 
 export interface ArenaLootVisual {
   id: string;
@@ -253,8 +253,11 @@ export function buildArena3D(
   maxAniso = 4,
   compact = false,
   training = false,
+  biome: MapBiome = compact ? 'neon' : 'emerald',
 ): BuiltArenaScene {
-  const layout = generateArenaLayout(islandSeed, { compact, training });
+  const layout = generateArenaLayout(islandSeed, { compact, training, biome });
+  const isDesert = biome === 'desert';
+  const isNeon = biome === 'neon';
   const group = new THREE.Group();
   const collidableMeshes: THREE.Object3D[] = [];
   const geometries: THREE.BufferGeometry[] = [];
@@ -284,14 +287,20 @@ export function buildArena3D(
   const metalTex = getBuildMaterialTexture('metal', maxAniso);
   const stormTex = getStormWallTexture(maxAniso);
 
-  // 0. Bright Daytime Fortnite Sky Dome + Soft Layered Clouds
+  // 0. Biome-Tailored Sky Dome (Emerald Daylight / Sunburst Golden Sunset / Neon Twilight Dusk)
   const skyRadius = compact ? 340 : 520;
-  const skyGeo = trackGeo(new THREE.SphereGeometry(skyRadius, 28, 18));
+  const skyGeo = trackGeo(new THREE.SphereGeometry(skyRadius, 24, 16));
   const skyPos = skyGeo.attributes.position as THREE.BufferAttribute;
   const skyCols = new Float32Array(skyPos.count * 3);
-  const skyHorizon = new THREE.Color('#D4F2FF');
-  const skyMid = new THREE.Color('#5CB6FC');
-  const skyZenith = new THREE.Color('#1450C6');
+  const skyHorizon = new THREE.Color(
+    isDesert ? '#FDE68A' : isNeon ? '#F472B6' : '#D4F2FF',
+  );
+  const skyMid = new THREE.Color(
+    isDesert ? '#F59E0B' : isNeon ? '#4C1D95' : '#5CB6FC',
+  );
+  const skyZenith = new THREE.Color(
+    isDesert ? '#7C2D12' : isNeon ? '#0F172A' : '#1450C6',
+  );
   const skyTmp = new THREE.Color();
   for (let i = 0; i < skyPos.count; i++) {
     const t = Math.max(0, Math.min(1, skyPos.getY(i) / skyRadius));
@@ -314,38 +323,49 @@ export function buildArena3D(
   // Fluffy Stylized Clouds floating high over Island
   const cloudGroup = new THREE.Group();
   const cloudMat = trackMat(
-    new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.86, fog: false }),
+    new THREE.MeshBasicMaterial({
+      color: isDesert ? '#FFE4B5' : isNeon ? '#C084FC' : '#FFFFFF',
+      transparent: true,
+      opacity: isNeon ? 0.48 : 0.84,
+      fog: false,
+    }),
   );
   const cloudWarmMat = trackMat(
-    new THREE.MeshBasicMaterial({ color: '#FFF7ED', transparent: true, opacity: 0.78, fog: false }),
+    new THREE.MeshBasicMaterial({
+      color: isDesert ? '#FDBA74' : isNeon ? '#22D3EE' : '#FFF7ED',
+      transparent: true,
+      opacity: isNeon ? 0.38 : 0.76,
+      fog: false,
+    }),
   );
-  const cloudPuffGeo = trackGeo(new THREE.SphereGeometry(1, 10, 8));
-  for (let c = 0; c < 14; c++) {
+  const cloudPuffGeo = trackGeo(new THREE.SphereGeometry(1, 8, 6));
+  const cloudCount = compact ? 9 : 12;
+  for (let c = 0; c < cloudCount; c++) {
     const cluster = new THREE.Group();
-    const ang = (c / 14) * Math.PI * 2;
+    const ang = (c / cloudCount) * Math.PI * 2;
     const dist = (compact ? 114 : 182) + (c % 3) * 38;
     cluster.position.set(Math.cos(ang) * dist, 76 + (c % 4) * 9, Math.sin(ang) * dist);
-    for (let p = 0; p < 5; p++) {
+    for (let p = 0; p < 4; p++) {
       const puff = new THREE.Mesh(cloudPuffGeo, p >= 2 ? cloudWarmMat : cloudMat);
-      const centerBoost = p === 2 ? 5.2 : p === 1 || p === 3 ? 2.6 : 0.4;
-      const s = 7.8 + centerBoost;
-      puff.scale.set(s * 1.48, s * 0.66, s * 1.08);
-      puff.position.set((p - 2) * 6.5, centerBoost * 0.65, ((p % 3) - 1) * 3.2);
+      const centerBoost = p === 1 || p === 2 ? 4.2 : 0.8;
+      const s = 7.6 + centerBoost;
+      puff.scale.set(s * 1.48, s * 0.64, s * 1.08);
+      puff.position.set((p - 1.5) * 7.2, centerBoost * 0.65, ((p % 3) - 1) * 3.2);
       cluster.add(puff);
     }
     cloudGroup.add(cluster);
   }
   group.add(cloudGroup);
 
-  // Shimmering Turquoise Ocean Perimeter + Loot Lake Basin
-  const oceanGeo = trackGeo(new THREE.RingGeometry(layout.radius - 10, skyRadius * 0.92, 48));
+  // Biome-Tailored Ocean Perimeter + Oasis / Loot Lake Basin
+  const oceanGeo = trackGeo(new THREE.RingGeometry(layout.radius - 10, skyRadius * 0.92, 40));
   const oceanMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#0EA5E9',
-      emissive: '#0284C7',
-      emissiveIntensity: 0.25,
-      roughness: 0.22,
-      metalness: 0.15,
+      color: isDesert ? '#0D9488' : isNeon ? '#0E7490' : '#0EA5E9',
+      emissive: isDesert ? '#115E59' : isNeon ? '#06B6D4' : '#0284C7',
+      emissiveIntensity: isNeon ? 0.55 : 0.25,
+      roughness: isNeon ? 0.16 : 0.22,
+      metalness: isNeon ? 0.35 : 0.15,
     }),
   );
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
@@ -353,28 +373,49 @@ export function buildArena3D(
   oceanMesh.position.y = 0.25;
   group.add(oceanMesh);
 
-  if (!compact) {
-    const lootLakeWater = new THREE.Mesh(
-      trackGeo(new THREE.CircleGeometry(24, 24)),
-      oceanMat,
+  if (isNeon) {
+    const slurpHalo = new THREE.Mesh(
+      trackGeo(new THREE.RingGeometry(layout.radius - 11, layout.radius - 5.5, 48)),
+      trackMat(new THREE.MeshBasicMaterial({ color: '#22D3EE', transparent: true, opacity: 0.72, side: THREE.DoubleSide })),
     );
-    lootLakeWater.rotation.x = -Math.PI / 2;
-    lootLakeWater.position.set(66, getTerrainHeightAt(66, -56, islandSeed, compact) + 0.12, -56);
-    group.add(lootLakeWater);
+    slurpHalo.rotation.x = -Math.PI / 2;
+    slurpHalo.position.y = 0.42;
+    group.add(slurpHalo);
   }
 
-  // 1. Vibrant Heightmapped Grass, Sandy Edge & Mountain Valley Terrain
+  if (!compact) {
+    const lakeWater = new THREE.Mesh(
+      trackGeo(new THREE.CircleGeometry(isDesert ? 28 : 24, 22)),
+      oceanMat,
+    );
+    lakeWater.rotation.x = -Math.PI / 2;
+    lakeWater.position.set(66, getTerrainHeightAt(66, -56, islandSeed, compact) + 0.14, -56);
+    group.add(lakeWater);
+    if (isDesert) {
+      // Sunburst Mesa oasis rim sand ring
+      const oasisRim = new THREE.Mesh(
+        trackGeo(new THREE.RingGeometry(27, 34, 24)),
+        trackMat(new THREE.MeshStandardMaterial({ color: '#FDE68A', roughness: 0.9 })),
+      );
+      oasisRim.rotation.x = -Math.PI / 2;
+      oasisRim.position.set(66, getTerrainHeightAt(66, -56, islandSeed, compact) + 0.08, -56);
+      group.add(oasisRim);
+    }
+  }
+
+  // 1. Memory-Optimized Biome Terrain (60x60 compact / 84x84 full — cuts vertices 62-80% for 8GB RAM!)
   const planeSpan = compact ? 280 : 460;
-  const terrainGeo = trackGeo(new THREE.PlaneGeometry(planeSpan, planeSpan, 136, 136));
+  const segs = compact ? 60 : 84;
+  const terrainGeo = trackGeo(new THREE.PlaneGeometry(planeSpan, planeSpan, segs, segs));
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(posAttr.count * 3);
-  const cGrassLow = new THREE.Color('#64CF55');
-  const cGrassMid = new THREE.Color('#44A842');
-  const cSandBeach = new THREE.Color('#F0D48A');
-  const cSlopeRock = new THREE.Color('#7C8798');
-  const cPeakStone = new THREE.Color('#D5DEE8');
-  const cDirtPad = new THREE.Color('#A99B84');
+  const cLow = new THREE.Color(isDesert ? '#EAB364' : isNeon ? '#1E2942' : '#64CF55');
+  const cMid = new THREE.Color(isDesert ? '#D97736' : isNeon ? '#312E81' : '#44A842');
+  const cShore = new THREE.Color(isDesert ? '#FDE68A' : isNeon ? '#0891B2' : '#F0D48A');
+  const cSlope = new THREE.Color(isDesert ? '#B45309' : isNeon ? '#581C87' : '#7C8798');
+  const cPeak = new THREE.Color(isDesert ? '#7C2D12' : isNeon ? '#C026D3' : '#D5DEE8');
+  const cPad = new THREE.Color(isDesert ? '#C28956' : isNeon ? '#0F172A' : '#A99B84');
   const tmpColor = new THREE.Color();
 
   for (let i = 0; i < posAttr.count; i++) {
@@ -395,16 +436,16 @@ export function buildArena3D(
 
     const radial = Math.hypot(x, z);
     if (y > 16.5) {
-      tmpColor.copy(cSlopeRock).lerp(cPeakStone, Math.min(1, (y - 16.5) / 10));
+      tmpColor.copy(cSlope).lerp(cPeak, Math.min(1, (y - 16.5) / 10));
     } else if (y > 8.2) {
-      tmpColor.copy(cGrassMid).lerp(cSlopeRock, Math.min(1, (y - 8.2) / 8.5));
+      tmpColor.copy(cMid).lerp(cSlope, Math.min(1, (y - 8.2) / 8.5));
     } else if (radial > layout.radius - 20 && y < 3.2) {
-      tmpColor.copy(cSandBeach).lerp(cGrassLow, 0.28);
+      tmpColor.copy(cShore).lerp(cLow, 0.28);
     } else {
-      tmpColor.copy(cGrassLow).lerp(cGrassMid, Math.min(1, y / 6.5));
+      tmpColor.copy(cLow).lerp(cMid, Math.min(1, y / 6.5));
     }
     if (nearBldg > 0) {
-      tmpColor.lerp(cDirtPad, nearBldg * 0.72);
+      tmpColor.lerp(cPad, nearBldg * 0.72);
     }
 
     colors[i * 3] = tmpColor.r;
@@ -417,10 +458,10 @@ export function buildArena3D(
   const terrainMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: '#FFFFFF',
-      map: grassTex,
+      ...(isDesert || isNeon ? {} : { map: grassTex }),
       vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.02,
+      roughness: isNeon ? 0.62 : 0.88,
+      metalness: isNeon ? 0.22 : 0.02,
     }),
   );
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
@@ -450,28 +491,36 @@ export function buildArena3D(
     const bGroup = new THREE.Group();
     const bWallMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: isCitadel ? '#E7E5E4' : b.wallColor || '#F1F5F9',
-        map: isCitadel ? citadelStoneTex : wallTex,
+        color: isCitadel
+          ? isDesert
+            ? '#FDE68A'
+            : '#E7E5E4'
+          : b.wallColor || '#F1F5F9',
+        ...(isNeon ? {} : { map: isCitadel ? citadelStoneTex : wallTex }),
         bumpMap: bumpTex,
         bumpScale: isCitadel ? 0.04 : 0.02,
-        roughness: isCitadel ? 0.82 : 0.68,
-        metalness: 0.08,
+        roughness: isNeon ? 0.36 : isCitadel ? 0.82 : 0.68,
+        metalness: isNeon ? 0.55 : isCitadel ? 0.1 : 0.08,
       }),
     );
     const bRoofMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: isCitadel ? '#94A3B8' : b.roofColor || '#2563EB',
-        map: isCitadel ? citadelStoneTex : roofTex,
-        roughness: isCitadel ? 0.78 : 0.56,
-        metalness: isCitadel ? 0.12 : 0.16,
+        color: isCitadel
+          ? isDesert
+            ? '#B45309'
+            : '#94A3B8'
+          : b.roofColor || '#2563EB',
+        ...(isNeon ? {} : { map: isCitadel ? citadelStoneTex : roofTex }),
+        roughness: isNeon ? 0.32 : isCitadel ? 0.78 : 0.56,
+        metalness: isNeon ? 0.45 : isCitadel ? 0.12 : 0.16,
       }),
     );
     const trimMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: isCitadel ? '#F59E0B' : b.accentColor,
         emissive: isCitadel ? '#F59E0B' : b.accentColor,
-        emissiveIntensity: 0.35,
-        roughness: 0.35,
+        emissiveIntensity: isNeon ? 1.15 : 0.35,
+        roughness: isNeon ? 0.18 : 0.35,
         metalness: 0.3,
       }),
     );
@@ -621,14 +670,53 @@ export function buildArena3D(
     }
 
     const roofTrim = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(b.width + 1.15, 0.16, b.depth + 1.15)),
+      trackGeo(new THREE.BoxGeometry(b.width + 1.15, isNeon ? 0.34 : 0.16, b.depth + 1.15)),
       trimMat,
     );
     roofTrim.position.set(b.x, b.baseY + b.height + 0.4, b.z);
     bGroup.add(roofTrim);
 
+    if (isNeon) {
+      // Glowing lower neon accent band + rooftop cyber beacon
+      const midBand = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(b.width + 0.32, 0.22, b.depth + 0.32)),
+        trimMat,
+      );
+      midBand.position.set(b.x, b.baseY + 2.6, b.z);
+      const spire = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.48, 4.4, 6)), trimMat);
+      spire.position.set(b.x, b.baseY + b.height + 4.4, b.z);
+      bGroup.add(midBand, spire);
+    }
+
     group.add(bGroup);
   });
+
+  // Glowing Neon Reboot Hologram Pillars around Neon Slurp District center
+  if (isNeon) {
+    const holoMat = trackMat(
+      new THREE.MeshBasicMaterial({ color: '#22D3EE', transparent: true, opacity: 0.46 }),
+    );
+    const holoMagMat = trackMat(
+      new THREE.MeshBasicMaterial({ color: '#E879F9', transparent: true, opacity: 0.42 }),
+    );
+    const pillarBaseMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#0F172A', roughness: 0.35, metalness: 0.72 }),
+    );
+    const pillarCoords = [
+      { x: -16, z: -18 },
+      { x: 16, z: -18 },
+      { x: -16, z: 18 },
+      { x: 16, z: 18 },
+    ];
+    pillarCoords.forEach((pc, i) => {
+      const py = getTerrainHeightAt(pc.x, pc.z, islandSeed, compact);
+      const base = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.15, 1.45, 1.2, 8)), pillarBaseMat);
+      base.position.set(pc.x, py + 0.6, pc.z);
+      const beam = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.45, 0.75, 18, 8)), i % 2 === 0 ? holoMat : holoMagMat);
+      beam.position.set(pc.x, py + 10.2, pc.z);
+      group.add(base, beam);
+    });
+  }
 
   // 2A2. Citadel Cobblestone Causeway, Twin Sentinel Shield Statues, Balustrades & Supply Barrels
   if (!compact) {
@@ -797,10 +885,11 @@ export function buildArena3D(
     return false;
   };
 
-  const targetTreeCount = compact ? 48 : 88;
-  const oakTrees: Array<{ x: number; y: number; z: number; scale: number; autumn: boolean }> = [];
-  const pineTrees: Array<{ x: number; y: number; z: number; scale: number }> = [];
-  for (let i = 0; i < targetTreeCount + 90 && oakTrees.length + pineTrees.length < targetTreeCount; i++) {
+  // 3. Biome-Specific Foliage & Props (Memory-tuned counts for 8GB RAM!)
+  const targetTreeCount = compact ? 36 : 64;
+  const groupA: Array<{ x: number; y: number; z: number; scale: number; autumn: boolean }> = [];
+  const groupB: Array<{ x: number; y: number; z: number; scale: number }> = [];
+  for (let i = 0; i < targetTreeCount + 90 && groupA.length + groupB.length < targetTreeCount; i++) {
     const angle = i * 2.39996 + islandSeed * 0.4;
     const rad = 14 + Math.sqrt((i + 1) / (targetTreeCount + 90)) * (layout.radius - 18);
     const tx = Math.cos(angle) * rad;
@@ -809,117 +898,259 @@ export function buildArena3D(
     const ty = getTerrainHeightAt(tx, tz, islandSeed, compact);
     if (ty > 15.5) continue;
     const scale = 0.92 + (i % 5) * 0.16;
-    const inCitadelBiome = tz < -40 || i % 7 === 0;
-    if (i % 3 === 1 && !inCitadelBiome) {
-      pineTrees.push({ x: tx, y: ty, z: tz, scale });
+    const inSpecialZone = tz < -40 || i % 7 === 0;
+    if (i % 3 === 1 && !inSpecialZone) {
+      groupB.push({ x: tx, y: ty, z: tz, scale });
     } else {
-      oakTrees.push({ x: tx, y: ty, z: tz, scale, autumn: inCitadelBiome && i % 3 !== 2 });
+      groupA.push({ x: tx, y: ty, z: tz, scale, autumn: inSpecialZone && i % 3 !== 2 });
     }
   }
 
-  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.22, 0.38, 2.6, 10));
-  const trunkMat = trackMat(new THREE.MeshStandardMaterial({ color: '#FFFFFF', map: barkTex, roughness: 0.88 }));
-  const foliageMat = trackMat(new THREE.MeshStandardMaterial({ color: '#FFFFFF', map: foliageTex, roughness: 0.76 }));
+  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.22, 0.38, 2.6, 8));
+  const trunkMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: isDesert ? '#A16207' : isNeon ? '#1E293B' : '#FFFFFF',
+      ...(isNeon ? {} : { map: barkTex }),
+      roughness: isNeon ? 0.42 : 0.88,
+      metalness: isNeon ? 0.45 : 0.04,
+    }),
+  );
+  const foliageMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#FFFFFF',
+      ...(isNeon ? {} : { map: foliageTex }),
+      roughness: isNeon ? 0.25 : 0.76,
+      metalness: isNeon ? 0.35 : 0.02,
+      ...(isNeon ? { emissive: '#6D28D9', emissiveIntensity: 0.48 } : {}),
+    }),
+  );
 
-  if (oakTrees.length > 0) {
-    const foliageLowerGeo = trackGeo(new THREE.DodecahedronGeometry(1.92, 1));
-    const foliageUpperGeo = trackGeo(new THREE.DodecahedronGeometry(1.38, 1));
+  if (isDesert) {
+    // Desert Palm Trees (groupA) + Saguaro Cacti (groupB)
+    if (groupA.length > 0) {
+      const palmTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.34, 4.8, 7));
+      const palmFrondGeo = trackGeo(new THREE.ConeGeometry(0.45, 2.8, 4));
+      const palmMat = trackMat(new THREE.MeshStandardMaterial({ color: '#15803D', roughness: 0.78 }));
+      const pTrunkInst = new THREE.InstancedMesh(palmTrunkGeo, trunkMat, groupA.length);
+      const pFrondInst = new THREE.InstancedMesh(palmFrondGeo, palmMat, groupA.length * 4);
+      pTrunkInst.castShadow = true;
+      groupA.forEach((tc, idx) => {
+        dummy.position.set(tc.x, tc.y + 2.3 * tc.scale, tc.z);
+        dummy.rotation.set(0.08, idx * 0.9, 0.08);
+        dummy.scale.setScalar(tc.scale);
+        dummy.updateMatrix();
+        pTrunkInst.setMatrixAt(idx, dummy.matrix);
 
-    const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, oakTrees.length);
-    const foliageLowInst = new THREE.InstancedMesh(foliageLowerGeo, foliageMat, oakTrees.length);
-    const foliageHighInst = new THREE.InstancedMesh(foliageUpperGeo, foliageMat, oakTrees.length);
-    trunkInst.castShadow = true;
-    foliageLowInst.castShadow = true;
-    foliageHighInst.castShadow = true;
-    foliageLowInst.receiveShadow = true;
+        for (let f = 0; f < 4; f++) {
+          const fa = (f / 4) * Math.PI * 2 + idx * 0.5;
+          dummy.position.set(
+            tc.x + Math.cos(fa) * 1.15 * tc.scale,
+            tc.y + 4.4 * tc.scale,
+            tc.z + Math.sin(fa) * 1.15 * tc.scale,
+          );
+          dummy.rotation.set(Math.sin(fa) * 1.28, 0, -Math.cos(fa) * 1.28);
+          dummy.scale.setScalar(tc.scale);
+          dummy.updateMatrix();
+          pFrondInst.setMatrixAt(idx * 4 + f, dummy.matrix);
+        }
+      });
+      pTrunkInst.computeBoundingSphere();
+      pFrondInst.computeBoundingSphere();
+      group.add(pTrunkInst, pFrondInst);
+    }
+    if (groupB.length > 0) {
+      const cactusBodyGeo = trackGeo(new THREE.CapsuleGeometry(0.42, 2.6, 5, 8));
+      const cactusArmGeo = trackGeo(new THREE.CapsuleGeometry(0.24, 0.95, 4, 6));
+      const cactusMat = trackMat(new THREE.MeshStandardMaterial({ color: '#166534', roughness: 0.85 }));
+      const cBodyInst = new THREE.InstancedMesh(cactusBodyGeo, cactusMat, groupB.length);
+      const cArmInst = new THREE.InstancedMesh(cactusArmGeo, cactusMat, groupB.length * 2);
+      cBodyInst.castShadow = true;
+      groupB.forEach((ct, idx) => {
+        dummy.position.set(ct.x, ct.y + 1.6 * ct.scale, ct.z);
+        dummy.rotation.set(0, idx * 1.1, 0);
+        dummy.scale.setScalar(ct.scale);
+        dummy.updateMatrix();
+        cBodyInst.setMatrixAt(idx, dummy.matrix);
 
-    const greenTints = [
-      new THREE.Color('#2EA844'),
-      new THREE.Color('#3CC252'),
-      new THREE.Color('#228B3B'),
-      new THREE.Color('#4FD15C'),
-    ];
-    const autumnTints = [
-      new THREE.Color('#EA580C'),
-      new THREE.Color('#F59E0B'),
-      new THREE.Color('#DC2626'),
-      new THREE.Color('#FB923C'),
-    ];
-    oakTrees.forEach((tc, idx) => {
-      dummy.position.set(tc.x, tc.y + 1.15 * tc.scale, tc.z);
-      dummy.rotation.set(0, idx * 0.7, 0);
-      dummy.scale.setScalar(tc.scale);
-      dummy.updateMatrix();
-      trunkInst.setMatrixAt(idx, dummy.matrix);
+        for (let s = 0; s < 2; s++) {
+          const sign = s === 0 ? -1 : 1;
+          dummy.position.set(ct.x + sign * 0.62 * ct.scale, ct.y + (s === 0 ? 1.85 : 2.15) * ct.scale, ct.z);
+          dummy.rotation.set(0, idx * 1.1, sign * 0.62);
+          dummy.scale.setScalar(ct.scale);
+          dummy.updateMatrix();
+          cArmInst.setMatrixAt(idx * 2 + s, dummy.matrix);
+        }
+      });
+      cBodyInst.computeBoundingSphere();
+      cArmInst.computeBoundingSphere();
+      group.add(cBodyInst, cArmInst);
+    }
+  } else if (isNeon) {
+    // Bioluminescent Glowing Cyan/Magenta Crystal Trees & Violet Cyber Spires
+    if (groupA.length > 0) {
+      const cryGeo = trackGeo(new THREE.OctahedronGeometry(1.72, 0));
+      const cryTopGeo = trackGeo(new THREE.OctahedronGeometry(1.15, 0));
+      const tInst = new THREE.InstancedMesh(trunkGeo, trunkMat, groupA.length);
+      const cLow = new THREE.InstancedMesh(cryGeo, foliageMat, groupA.length);
+      const cHigh = new THREE.InstancedMesh(cryTopGeo, foliageMat, groupA.length);
+      const neonTints = [
+        new THREE.Color('#22D3EE'),
+        new THREE.Color('#E879F9'),
+        new THREE.Color('#818CF8'),
+        new THREE.Color('#2DD4BF'),
+      ];
+      groupA.forEach((tc, idx) => {
+        dummy.position.set(tc.x, tc.y + 1.2 * tc.scale, tc.z);
+        dummy.rotation.set(0, idx * 0.8, 0);
+        dummy.scale.setScalar(tc.scale);
+        dummy.updateMatrix();
+        tInst.setMatrixAt(idx, dummy.matrix);
 
-      const palette = tc.autumn ? autumnTints : greenTints;
-      dummy.position.set(tc.x, tc.y + 3.25 * tc.scale, tc.z);
-      dummy.scale.set(tc.scale * 1.12, tc.scale * 0.92, tc.scale * 1.12);
-      dummy.updateMatrix();
-      foliageLowInst.setMatrixAt(idx, dummy.matrix);
-      foliageLowInst.setColorAt(idx, palette[idx % palette.length]);
+        dummy.position.set(tc.x, tc.y + 3.2 * tc.scale, tc.z);
+        dummy.scale.set(tc.scale * 0.9, tc.scale * 1.25, tc.scale * 0.9);
+        dummy.updateMatrix();
+        cLow.setMatrixAt(idx, dummy.matrix);
+        cLow.setColorAt(idx, neonTints[idx % neonTints.length]);
 
-      dummy.position.set(tc.x + 0.35 * tc.scale, tc.y + 4.65 * tc.scale, tc.z - 0.25 * tc.scale);
-      dummy.scale.set(tc.scale * 1.0, tc.scale * 0.88, tc.scale * 1.0);
-      dummy.updateMatrix();
-      foliageHighInst.setMatrixAt(idx, dummy.matrix);
-      foliageHighInst.setColorAt(idx, palette[(idx + 1) % palette.length]);
-    });
-    trunkInst.computeBoundingSphere();
-    foliageLowInst.computeBoundingSphere();
-    foliageHighInst.computeBoundingSphere();
-    group.add(trunkInst, foliageLowInst, foliageHighInst);
+        dummy.position.set(tc.x + 0.25 * tc.scale, tc.y + 4.8 * tc.scale, tc.z);
+        dummy.scale.set(tc.scale * 0.72, tc.scale * 1.15, tc.scale * 0.72);
+        dummy.updateMatrix();
+        cHigh.setMatrixAt(idx, dummy.matrix);
+        cHigh.setColorAt(idx, neonTints[(idx + 1) % neonTints.length]);
+      });
+      tInst.computeBoundingSphere();
+      cLow.computeBoundingSphere();
+      cHigh.computeBoundingSphere();
+      group.add(tInst, cLow, cHigh);
+    }
+    if (groupB.length > 0) {
+      const spireGeo = trackGeo(new THREE.ConeGeometry(1.15, 5.4, 5));
+      const spireMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#38BDF8',
+          emissive: '#06B6D4',
+          emissiveIntensity: 0.72,
+          roughness: 0.2,
+          metalness: 0.6,
+        }),
+      );
+      const spInst = new THREE.InstancedMesh(spireGeo, spireMat, groupB.length);
+      groupB.forEach((sp, idx) => {
+        dummy.position.set(sp.x, sp.y + 2.4 * sp.scale, sp.z);
+        dummy.rotation.set(0, idx * 0.6, 0);
+        dummy.scale.setScalar(sp.scale);
+        dummy.updateMatrix();
+        spInst.setMatrixAt(idx, dummy.matrix);
+      });
+      spInst.computeBoundingSphere();
+      group.add(spInst);
+    }
+  } else {
+    // Classic Emerald Island Oak / Autumn / Pine Trees
+    if (groupA.length > 0) {
+      const foliageLowerGeo = trackGeo(new THREE.DodecahedronGeometry(1.92, 1));
+      const foliageUpperGeo = trackGeo(new THREE.DodecahedronGeometry(1.38, 1));
+
+      const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, groupA.length);
+      const foliageLowInst = new THREE.InstancedMesh(foliageLowerGeo, foliageMat, groupA.length);
+      const foliageHighInst = new THREE.InstancedMesh(foliageUpperGeo, foliageMat, groupA.length);
+      trunkInst.castShadow = true;
+      foliageLowInst.castShadow = true;
+      foliageHighInst.castShadow = true;
+      foliageLowInst.receiveShadow = true;
+
+      const greenTints = [
+        new THREE.Color('#2EA844'),
+        new THREE.Color('#3CC252'),
+        new THREE.Color('#228B3B'),
+        new THREE.Color('#4FD15C'),
+      ];
+      const autumnTints = [
+        new THREE.Color('#EA580C'),
+        new THREE.Color('#F59E0B'),
+        new THREE.Color('#DC2626'),
+        new THREE.Color('#FB923C'),
+      ];
+      groupA.forEach((tc, idx) => {
+        dummy.position.set(tc.x, tc.y + 1.15 * tc.scale, tc.z);
+        dummy.rotation.set(0, idx * 0.7, 0);
+        dummy.scale.setScalar(tc.scale);
+        dummy.updateMatrix();
+        trunkInst.setMatrixAt(idx, dummy.matrix);
+
+        const palette = tc.autumn ? autumnTints : greenTints;
+        dummy.position.set(tc.x, tc.y + 3.25 * tc.scale, tc.z);
+        dummy.scale.set(tc.scale * 1.12, tc.scale * 0.92, tc.scale * 1.12);
+        dummy.updateMatrix();
+        foliageLowInst.setMatrixAt(idx, dummy.matrix);
+        foliageLowInst.setColorAt(idx, palette[idx % palette.length]);
+
+        dummy.position.set(tc.x + 0.35 * tc.scale, tc.y + 4.65 * tc.scale, tc.z - 0.25 * tc.scale);
+        dummy.scale.set(tc.scale * 1.0, tc.scale * 0.88, tc.scale * 1.0);
+        dummy.updateMatrix();
+        foliageHighInst.setMatrixAt(idx, dummy.matrix);
+        foliageHighInst.setColorAt(idx, palette[(idx + 1) % palette.length]);
+      });
+      trunkInst.computeBoundingSphere();
+      foliageLowInst.computeBoundingSphere();
+      foliageHighInst.computeBoundingSphere();
+      group.add(trunkInst, foliageLowInst, foliageHighInst);
+    }
+
+    if (groupB.length > 0) {
+      const pineConeLowGeo = trackGeo(new THREE.ConeGeometry(1.85, 2.8, 10));
+      const pineConeMidGeo = trackGeo(new THREE.ConeGeometry(1.42, 2.4, 10));
+      const pineConeTopGeo = trackGeo(new THREE.ConeGeometry(0.95, 2.1, 10));
+      const pineTrunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, groupB.length);
+      const pineLowInst = new THREE.InstancedMesh(pineConeLowGeo, foliageMat, groupB.length);
+      const pineMidInst = new THREE.InstancedMesh(pineConeMidGeo, foliageMat, groupB.length);
+      const pineTopInst = new THREE.InstancedMesh(pineConeTopGeo, foliageMat, groupB.length);
+      pineTrunkInst.castShadow = true;
+      pineLowInst.castShadow = true;
+      const pineTints = [new THREE.Color('#166534'), new THREE.Color('#15803D'), new THREE.Color('#1E7B42')];
+      groupB.forEach((pt, idx) => {
+        dummy.position.set(pt.x, pt.y + 1.2 * pt.scale, pt.z);
+        dummy.rotation.set(0, idx * 0.5, 0);
+        dummy.scale.setScalar(pt.scale);
+        dummy.updateMatrix();
+        pineTrunkInst.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(pt.x, pt.y + 3.05 * pt.scale, pt.z);
+        dummy.scale.setScalar(pt.scale);
+        dummy.updateMatrix();
+        pineLowInst.setMatrixAt(idx, dummy.matrix);
+        pineLowInst.setColorAt(idx, pineTints[idx % pineTints.length]);
+
+        dummy.position.set(pt.x, pt.y + 4.45 * pt.scale, pt.z);
+        dummy.scale.setScalar(pt.scale);
+        dummy.updateMatrix();
+        pineMidInst.setMatrixAt(idx, dummy.matrix);
+        pineMidInst.setColorAt(idx, pineTints[(idx + 1) % pineTints.length]);
+
+        dummy.position.set(pt.x, pt.y + 5.75 * pt.scale, pt.z);
+        dummy.scale.setScalar(pt.scale);
+        dummy.updateMatrix();
+        pineTopInst.setMatrixAt(idx, dummy.matrix);
+        pineTopInst.setColorAt(idx, pineTints[(idx + 2) % pineTints.length]);
+      });
+      pineTrunkInst.computeBoundingSphere();
+      pineLowInst.computeBoundingSphere();
+      pineMidInst.computeBoundingSphere();
+      pineTopInst.computeBoundingSphere();
+      group.add(pineTrunkInst, pineLowInst, pineMidInst, pineTopInst);
+    }
   }
 
-  if (pineTrees.length > 0) {
-    const pineConeLowGeo = trackGeo(new THREE.ConeGeometry(1.85, 2.8, 12));
-    const pineConeMidGeo = trackGeo(new THREE.ConeGeometry(1.42, 2.4, 12));
-    const pineConeTopGeo = trackGeo(new THREE.ConeGeometry(0.95, 2.1, 12));
-    const pineTrunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, pineTrees.length);
-    const pineLowInst = new THREE.InstancedMesh(pineConeLowGeo, foliageMat, pineTrees.length);
-    const pineMidInst = new THREE.InstancedMesh(pineConeMidGeo, foliageMat, pineTrees.length);
-    const pineTopInst = new THREE.InstancedMesh(pineConeTopGeo, foliageMat, pineTrees.length);
-    pineTrunkInst.castShadow = true;
-    pineLowInst.castShadow = true;
-    pineMidInst.castShadow = true;
-    pineTopInst.castShadow = true;
-    const pineTints = [new THREE.Color('#166534'), new THREE.Color('#15803D'), new THREE.Color('#1E7B42')];
-    pineTrees.forEach((pt, idx) => {
-      dummy.position.set(pt.x, pt.y + 1.2 * pt.scale, pt.z);
-      dummy.rotation.set(0, idx * 0.5, 0);
-      dummy.scale.setScalar(pt.scale);
-      dummy.updateMatrix();
-      pineTrunkInst.setMatrixAt(idx, dummy.matrix);
-
-      dummy.position.set(pt.x, pt.y + 3.05 * pt.scale, pt.z);
-      dummy.scale.setScalar(pt.scale);
-      dummy.updateMatrix();
-      pineLowInst.setMatrixAt(idx, dummy.matrix);
-      pineLowInst.setColorAt(idx, pineTints[idx % pineTints.length]);
-
-      dummy.position.set(pt.x, pt.y + 4.45 * pt.scale, pt.z);
-      dummy.scale.setScalar(pt.scale);
-      dummy.updateMatrix();
-      pineMidInst.setMatrixAt(idx, dummy.matrix);
-      pineMidInst.setColorAt(idx, pineTints[(idx + 1) % pineTints.length]);
-
-      dummy.position.set(pt.x, pt.y + 5.75 * pt.scale, pt.z);
-      dummy.scale.setScalar(pt.scale);
-      dummy.updateMatrix();
-      pineTopInst.setMatrixAt(idx, dummy.matrix);
-      pineTopInst.setColorAt(idx, pineTints[(idx + 2) % pineTints.length]);
-    });
-    pineTrunkInst.computeBoundingSphere();
-    pineLowInst.computeBoundingSphere();
-    pineMidInst.computeBoundingSphere();
-    pineTopInst.computeBoundingSphere();
-    group.add(pineTrunkInst, pineLowInst, pineMidInst, pineTopInst);
-  }
-
-  // Wild Grass Blade Tufts
-  const tuftCount = compact ? 140 : 220;
-  const tuftGeo = trackGeo(new THREE.ConeGeometry(0.22, 0.68, 6));
-  const tuftMat = trackMat(new THREE.MeshStandardMaterial({ color: '#74DE5B', roughness: 0.82 }));
+  // Biome Grass / Desert Scrub / Glowing Slurp Tufts (Memory-tuned for 8GB RAM, no castShadow)
+  const tuftCount = compact ? 80 : 130;
+  const tuftGeo = trackGeo(new THREE.ConeGeometry(0.22, 0.68, 5));
+  const tuftMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: isDesert ? '#D97706' : isNeon ? '#22D3EE' : '#74DE5B',
+      ...(isNeon ? { emissive: '#06B6D4', emissiveIntensity: 0.7 } : {}),
+      roughness: isNeon ? 0.35 : 0.82,
+    }),
+  );
   const tuftInst = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
   for (let i = 0; i < tuftCount; i++) {
     const a = i * 2.39996 + 0.35;
@@ -937,9 +1168,26 @@ export function buildArena3D(
   group.add(tuftInst);
 
   // 3B. Interactive Harvestable Nodes (Trees -> Wood, Boulders -> Brick, Crates -> Metal) + Weak-Point Crit Ring
-  const hTreeTrunkMat = trackMat(new THREE.MeshStandardMaterial({ color: '#FFFFFF', map: barkTex, roughness: 0.85 }));
-  const hTreeCrownMat = trackMat(new THREE.MeshStandardMaterial({ color: '#39BF4E', map: foliageTex, roughness: 0.72 }));
-  const hRockMat = trackMat(new THREE.MeshStandardMaterial({ color: '#8B95A5', roughness: 0.82 }));
+  const hTreeTrunkMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: isDesert ? '#A16207' : isNeon ? '#1E293B' : '#FFFFFF',
+      ...(isNeon ? {} : { map: barkTex }),
+      roughness: isNeon ? 0.42 : 0.85,
+    }),
+  );
+  const hTreeCrownMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: isDesert ? '#15803D' : isNeon ? '#E879F9' : '#39BF4E',
+      ...(isNeon ? { emissive: '#A21CAF', emissiveIntensity: 0.55 } : { map: foliageTex }),
+      roughness: isNeon ? 0.28 : 0.72,
+    }),
+  );
+  const hRockMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: isDesert ? '#B45309' : isNeon ? '#312E81' : '#8B95A5',
+      roughness: 0.82,
+    }),
+  );
   const hCrateMat = trackMat(new THREE.MeshStandardMaterial({ color: '#64748B', roughness: 0.42, metalness: 0.72 }));
   const hCrateTrimMat = trackMat(new THREE.MeshStandardMaterial({ color: '#FACC15', roughness: 0.35, metalness: 0.4 }));
   const weakPointMat = trackMat(

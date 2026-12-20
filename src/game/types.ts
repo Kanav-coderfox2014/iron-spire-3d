@@ -332,9 +332,12 @@ export interface BuiltWallSegment {
   yaw?: number;
 }
 
+export type MapBiome = 'emerald' | 'desert' | 'neon';
+
 export interface ArenaLayout {
   islandSeed: number;
   compact: boolean;
+  biome: MapBiome;
   radius: number;
   laserStartRadius: number;
   laserMinRadius: number;
