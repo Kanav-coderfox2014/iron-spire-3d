@@ -1,27 +1,23 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Award,
   CheckCircle2,
-  Compass,
+  ChevronDown,
   Crown,
   Gift,
   MapPin,
   MessageSquare,
-  Play,
+  Music,
+  Plus,
+  Search,
   Settings,
-  Shield,
-  ShoppingBag,
-  Sparkles,
   Swords,
   Users,
-  Zap,
+  X,
 } from 'lucide-react';
 import {
   DAILY_QUESTS,
   EMOTES,
-  GLIDERS,
   ISLAND_POIS,
-  PICKAXES,
   getMonthlyBattlePassSeason,
   getSkinDef,
 } from '../game/catalog';
@@ -32,7 +28,9 @@ import {
   CombatSnapshot,
   GiftBundle,
   LobbyPlayMode,
+  PartyState,
   PlayerProfile,
+  TeamMode,
 } from '../game/types';
 import { ChatPanel } from './ChatPanel';
 import { FighterAvatar } from './FighterAvatar';
@@ -50,6 +48,9 @@ export interface OnlinePlayerEntry {
 }
 
 export interface IncomingInvite {
+  kind?: 'duel' | 'party';
+  partyId?: string;
+  teamMode?: TeamMode;
   fromPlayerId: string;
   fromCallsign: string;
   fromLevel: number;
@@ -59,6 +60,9 @@ export interface IncomingInvite {
 interface TitleScreenProps {
   profile: PlayerProfile;
   lobbyMode: LobbyPlayMode;
+  teamMode: TeamMode;
+  fill: boolean;
+  party: PartyState | null;
   selectedIslandSeed: number;
   selectedBotCount: number;
   matchSnapshot: CombatSnapshot | null;
@@ -67,6 +71,8 @@ interface TitleScreenProps {
   incomingInvite: IncomingInvite | null;
   incomingGifts: GiftBundle[];
   onSelectMode: (mode: LobbyPlayMode) => void;
+  onSelectTeamMode: (tm: TeamMode) => void;
+  onToggleFill: () => void;
   onSelectIslandSeed: (seed: number) => void;
   onSelectBotCount: (count: number) => void;
   onStartMatch: () => void;
@@ -75,6 +81,9 @@ interface TitleScreenProps {
   onOpenFriends: () => void;
   onOpenSettings: () => void;
   onChallengeFriend: (friendPlayerId: string) => void;
+  onInviteToParty: (friendPlayerId: string) => void;
+  onTogglePartyReady: () => void;
+  onLeaveParty: () => void;
   onRespondInvite: (accepted: boolean) => void;
   onClaimGifts: () => void;
   onTriggerEmote: () => void;
@@ -88,35 +97,45 @@ interface TitleScreenProps {
 
 const DISCOVER_MODES: Array<{
   id: LobbyPlayMode;
-  title: string;
+  titleLine1: string;
+  titleLine2: string;
+  label: string;
   subtitle: string;
   badge: string;
   accent: string;
 }> = [
   {
     id: 'battle_royale',
-    title: 'BATTLE ROYALE',
+    titleLine1: 'BATTLE',
+    titleLine2: 'ROYALE',
+    label: 'Build',
     subtitle: 'Emerald Island · Battle Bus drop, loot guns & build cover',
     badge: '50 Players · Emerald Island',
     accent: 'from-[#1D4ED8] to-[#0E245E]',
   },
   {
     id: 'zero_build',
-    title: 'ZERO BUILD',
+    titleLine1: 'ZERO',
+    titleLine2: 'BUILD',
+    label: 'Zero Build',
     subtitle: 'Sunburst Mesa · Desert dunes, oasis lagoon & pure gunplay',
     badge: '50 Players · Sunburst Mesa',
     accent: 'from-[#B45309] to-[#451A03]',
   },
   {
     id: 'reload',
-    title: 'RELOAD',
+    titleLine1: 'RELOAD',
+    titleLine2: 'ROYALE',
+    label: 'Reload',
     subtitle: 'Neon Slurp District · Cyber twilight skyline & 2 Reboots',
     badge: '50 Players · Neon District',
     accent: 'from-[#7E22CE] to-[#1E1B4B]',
   },
   {
     id: 'tutorial',
-    title: 'TRAINING ISLAND',
+    titleLine1: 'TRAINING',
+    titleLine2: 'ISLAND',
+    label: 'Training',
     subtitle: 'Practice Pickaxe harvesting, Gun looting, Building & Healing',
     badge: 'Guided Drills',
     accent: 'from-[#047857] to-[#062C22]',
@@ -126,6 +145,9 @@ const DISCOVER_MODES: Array<{
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   profile,
   lobbyMode,
+  teamMode,
+  fill,
+  party,
   selectedIslandSeed,
   selectedBotCount,
   onlinePlayers,
@@ -133,6 +155,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   incomingInvite,
   incomingGifts,
   onSelectMode,
+  onSelectTeamMode,
+  onToggleFill,
   onSelectIslandSeed,
   onSelectBotCount,
   onStartMatch,
@@ -141,6 +165,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenFriends,
   onOpenSettings,
   onChallengeFriend,
+  onInviteToParty,
+  onTogglePartyReady,
+  onLeaveParty,
   onRespondInvite,
   onClaimGifts,
   onTriggerEmote,
@@ -151,15 +178,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onClearUnreadChat,
 }) => {
   const [navTab, setNavTab] = useState<'play' | 'quests'>('play');
+  const [modeDrawerOpen, setModeDrawerOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+
   const { level, xpIntoLevel, xpNeededForNext, progressPct } = useMemo(
     () => calculateLevelFromXp(profile.xp),
     [profile.xp],
   );
   const xpPct = progressPct ?? Math.round((xpIntoLevel / Math.max(1, xpNeededForNext)) * 100);
   const activeSkin = getSkinDef(profile.loadout.skinId);
-  const activePickaxe = PICKAXES.find((p) => p.id === profile.loadout.pickaxeId) ?? PICKAXES[0];
-  const activeGlider = GLIDERS.find((g) => g.id === profile.loadout.gliderId) ?? GLIDERS[0];
   const activeEmote = EMOTES.find((e) => e.id === profile.loadout.emoteId) ?? EMOTES[0];
   const activeModeMeta = DISCOVER_MODES.find((m) => m.id === lobbyMode) ?? DISCOVER_MODES[0];
   const activePoi = ISLAND_POIS[Math.max(0, (selectedIslandSeed - 1) % ISLAND_POIS.length)];
@@ -172,61 +199,80 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       !claimedKeys.includes(getBattlePassClaimKey(currentSeason.seasonId, t.tier)),
   ).length;
 
+  const otherOnlinePlayers = onlinePlayers.filter(
+    (op) => op.playerId !== wsPlayerId && op.basePlayerId !== profile.playerId,
+  );
   const onlineSquadFriends = profile.friends.filter((f) =>
     onlinePlayers.some((op) => op.playerId === f.playerId || op.basePlayerId === f.playerId),
   );
+  const partyTeammates = (party?.members ?? []).filter((m) => m.playerId !== wsPlayerId);
+
+  const modeSummaryLabel =
+    lobbyMode === 'tutorial'
+      ? 'Guided Drills'
+      : `${activeModeMeta.label}, ${teamMode.charAt(0).toUpperCase() + teamMode.slice(1)}${
+          teamMode !== 'solo' ? `, ${fill ? 'Fill' : 'No Fill'}` : ''
+        }`;
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-5 select-none overflow-y-auto">
-      {/* Top Fortnite Lobby Navigation Bar */}
-      <header className="pointer-events-auto flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-sky-400/35 bg-[#081538]/92 p-1.5 shadow-xl">
+    <div className="fixed inset-0 z-20 pointer-events-auto lg:pointer-events-none flex flex-col justify-between p-3 sm:p-5 select-none overflow-y-auto overscroll-contain touch-pan-y">
+      {/* Top Floating Fortnite Navigation Bar (matching cosmic lobby reference) */}
+      <header className="pointer-events-auto flex items-center justify-between gap-2 w-full">
+        <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar py-0.5">
+          <button
+            type="button"
+            onClick={() => onOpenWorkshop('outfits')}
+            className="hidden sm:flex items-center justify-center w-8 h-8 rounded-full text-white/85 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+            aria-label="Search Locker"
+            title="Search Locker"
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
           <button
             type="button"
             onClick={() => setNavTab('play')}
-            className={`rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider cursor-pointer transition-colors ${
+            className={`rounded-md px-3 py-1 font-display text-sm sm:text-base font-black italic uppercase tracking-wider cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
               navTab === 'play'
-                ? 'bg-[#FACC15] text-[#09132B]'
-                : 'text-sky-100 hover:bg-[#142B68]'
+                ? 'bg-[#F3E8FF] text-[#1A0926] shadow-md'
+                : 'text-white/90 hover:text-white hover:bg-white/10'
             }`}
           >
             PLAY
           </button>
           <button
             type="button"
+            data-testid="nav-locker-btn"
             onClick={() => onOpenWorkshop('outfits')}
-            className="rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider text-sky-100 hover:bg-[#142B68] cursor-pointer"
+            className="rounded-md px-2.5 sm:px-3 py-1 font-display text-sm sm:text-base font-black italic uppercase tracking-wider text-white/90 hover:text-white hover:bg-white/10 cursor-pointer whitespace-nowrap shrink-0"
           >
             LOCKER
           </button>
           <button
             type="button"
+            data-testid="nav-passes-btn"
             onClick={onOpenBattlePass}
-            className="relative rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider text-sky-100 hover:bg-[#142B68] cursor-pointer flex items-center gap-1.5"
+            className="relative rounded-md px-2.5 sm:px-3 py-1 font-display text-sm sm:text-base font-black italic uppercase tracking-wider text-white/90 hover:text-white hover:bg-white/10 cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1"
           >
-            <Award className="w-4 h-4 text-[#FACC15]" />
-            BATTLE PASS
+            PASSES
             {claimablePassCount > 0 && (
-              <span className="rounded-full bg-[#FACC15] text-[#09132B] px-1.5 py-0.2 font-mono-tabular text-[10px] font-black">
-                {claimablePassCount}
-              </span>
+              <span className="inline-block w-2 h-2 rounded-full bg-[#FACC15] -mt-2" />
             )}
           </button>
           <button
             type="button"
             onClick={() => onOpenWorkshop('shop')}
-            className="rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider text-sky-100 hover:bg-[#142B68] cursor-pointer flex items-center gap-1.5"
+            className="rounded-md px-2.5 sm:px-3 py-1 font-display text-sm sm:text-base font-black italic uppercase tracking-wider text-white/90 hover:text-white hover:bg-white/10 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <ShoppingBag className="w-4 h-4 text-sky-300" />
-            ITEM SHOP
+            SHOP
           </button>
           <button
             type="button"
             onClick={() => setNavTab(navTab === 'quests' ? 'play' : 'quests')}
-            className={`rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider cursor-pointer transition-colors ${
+            className={`rounded-md px-2.5 sm:px-3 py-1 font-display text-sm sm:text-base font-black italic uppercase tracking-wider cursor-pointer whitespace-nowrap shrink-0 ${
               navTab === 'quests'
                 ? 'bg-[#38BDF8] text-[#09132B]'
-                : 'text-sky-100 hover:bg-[#142B68]'
+                : 'text-white/90 hover:text-white hover:bg-white/10'
             }`}
           >
             QUESTS
@@ -234,10 +280,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <button
             type="button"
             onClick={onOpenFriends}
-            className="rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider text-sky-100 hover:bg-[#142B68] cursor-pointer flex items-center gap-1.5 transition-colors"
+            className="rounded-md px-2.5 sm:px-3 py-1 font-display text-sm sm:text-base font-black italic uppercase tracking-wider text-white/90 hover:text-white hover:bg-white/10 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Users className="w-4 h-4 text-emerald-300" />
-            SQUAD ({profile.friends.length})
+            SQUAD
           </button>
           <button
             type="button"
@@ -249,83 +294,82 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 return next;
               });
             }}
-            className={`relative rounded-lg px-3.5 py-1.5 font-display text-lg font-black italic uppercase tracking-wider cursor-pointer flex items-center gap-1.5 transition-colors ${
-              chatOpen
-                ? 'bg-[#38BDF8] text-[#09132B]'
-                : 'text-sky-100 hover:bg-[#142B68]'
+            className={`relative rounded-md px-2.5 sm:px-3 py-1 font-display text-sm sm:text-base font-black italic uppercase tracking-wider cursor-pointer whitespace-nowrap shrink-0 ${
+              chatOpen ? 'bg-[#F3E8FF] text-[#1A0926]' : 'text-white/90 hover:text-white hover:bg-white/10'
             }`}
           >
-            <MessageSquare className="w-4 h-4" />
             CHAT
             {!chatOpen && unreadChatCount > 0 && (
-              <span className="rounded-full bg-[#FACC15] text-[#09132B] px-1.5 py-0.2 font-mono-tabular text-[10px] font-black">
+              <span className="ml-1 inline-flex items-center justify-center rounded-full bg-[#FACC15] text-[#09132B] px-1.5 font-mono-tabular text-[10px] font-black">
                 {unreadChatCount}
               </span>
             )}
           </button>
         </div>
 
-        {/* Right Currency & Profile Strip */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Right V-Bucks, Gold, Crowns, Settings & Avatar */}
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {incomingGifts.length > 0 && (
             <button
               type="button"
               onClick={onClaimGifts}
-              className="rounded-xl border border-[#FACC15] bg-[#1B1707]/95 px-3 py-1.5 font-mono-tabular text-xs font-bold text-[#FACC15] flex items-center gap-1.5 cursor-pointer animate-pulse"
+              className="rounded-lg border border-[#FACC15] bg-[#1B1707]/90 px-2.5 py-1 font-mono-tabular text-xs font-bold text-[#FACC15] flex items-center gap-1 cursor-pointer"
             >
-              <Gift className="w-4 h-4" />
-              Claim {incomingGifts.length} Gift{incomingGifts.length > 1 ? 's' : ''}
+              <Gift className="w-3.5 h-3.5" />
+              {incomingGifts.length}
             </button>
           )}
 
-          <div className="rounded-xl border border-sky-400/35 bg-[#081538]/92 px-3 py-1.5 flex items-center gap-3 shadow-lg">
-            <div className="flex items-center gap-1.5" title="V-Bucks">
-              <span className="h-5 w-5 rounded-full bg-[#38BDF8] text-[#09132B] font-display text-xs font-black flex items-center justify-center">
+          <div className="hidden md:flex items-center gap-2.5 text-white font-mono-tabular text-sm font-bold drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
+            <span className="flex items-center gap-1" title="V-Bucks">
+              <span className="w-4 h-4 rounded-full bg-white/90 text-[#1A0926] text-[10px] font-display font-black flex items-center justify-center">
                 V
               </span>
-              <span className="font-mono-tabular text-xs sm:text-sm font-bold text-white">
-                {profile.vbucks.toLocaleString()}
-              </span>
-            </div>
-            <div className="h-4 w-px bg-sky-400/25" />
-            <div className="flex items-center gap-1.5" title="Gold Bars">
-              <span className="h-4 w-4 rounded bg-[#FACC15] text-[#09132B] font-display text-[10px] font-black flex items-center justify-center">
-                G
-              </span>
-              <span className="font-mono-tabular text-xs sm:text-sm font-bold text-[#FACC15]">
-                {profile.goldBars.toLocaleString()}
-              </span>
-            </div>
-            <div className="h-4 w-px bg-sky-400/25" />
-            <div className="flex items-center gap-1" title="Victory Crowns">
-              <Crown className="w-4 h-4 text-[#FACC15]" />
-              <span className="font-mono-tabular text-xs sm:text-sm font-bold text-white">
-                {profile.victoryCrowns}
-              </span>
-            </div>
+              {profile.vbucks.toLocaleString()}
+            </span>
+            <span className="opacity-40">·</span>
+            <span className="flex items-center gap-1 text-[#FACC15]" title="Gold Bars">
+              {profile.goldBars.toLocaleString()}G
+            </span>
+            <span className="opacity-40">·</span>
+            <span className="flex items-center gap-1" title="Victory Crowns">
+              <Crown className="w-3.5 h-3.5 text-[#FACC15]" />
+              {profile.victoryCrowns}
+            </span>
           </div>
 
           <button
             type="button"
             onClick={onOpenSettings}
-            className="rounded-xl border border-sky-400/35 bg-[#081538]/92 p-2.5 text-sky-200 hover:text-white hover:border-[#FACC15] cursor-pointer"
+            className="rounded-full p-2 text-white/90 hover:text-white hover:bg-white/15 cursor-pointer"
             aria-label="Settings"
           >
             <Settings className="w-4 h-4" />
           </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenWorkshop('outfits')}
+            className="relative cursor-pointer shrink-0 rounded-full ring-2 ring-emerald-400/80 overflow-hidden"
+            title={`${profile.callsign} · Open Locker`}
+          >
+            <FighterAvatar loadout={profile.loadout} size={32} className="rounded-full border-0" />
+          </button>
         </div>
       </header>
 
-      {/* Incoming Friend Duel Banner */}
+      {/* Incoming Friend / Party Invite Banner */}
       {incomingInvite && (
-        <div className="pointer-events-auto self-center w-full max-w-md rounded-xl border-2 border-[#FACC15] bg-[#081538]/95 px-4 py-3 shadow-2xl flex items-center justify-between gap-3">
+        <div className="pointer-events-auto self-center w-full max-w-md rounded-2xl border-2 border-[#FACC15] bg-[#1D0B2B]/95 px-4 py-3 shadow-2xl flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <FighterAvatar loadout={incomingInvite.fromLoadout} size={40} />
             <div className="min-w-0">
               <div className="font-display text-lg font-bold text-white truncate">
-                {incomingInvite.fromCallsign} invites you to a 1v1!
+                {incomingInvite.kind === 'party'
+                  ? `${incomingInvite.fromCallsign} invites you to ${(incomingInvite.teamMode ?? 'duo').toUpperCase()}!`
+                  : `${incomingInvite.fromCallsign} invites you to a 1v1!`}
               </div>
-              <div className="text-[11px] font-mono-tabular text-sky-300">
+              <div className="text-[11px] font-mono-tabular text-amber-300">
                 LVL {incomingInvite.fromLevel}
               </div>
             </div>
@@ -334,14 +378,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <button
               type="button"
               onClick={() => onRespondInvite(true)}
-              className="rounded-lg bg-[#FACC15] text-[#09132B] px-3 py-1.5 font-display text-sm font-black uppercase cursor-pointer"
+              className="rounded-lg bg-[#FACC15] text-[#1A0926] px-3 py-1.5 font-display text-sm font-black uppercase cursor-pointer"
             >
               Accept
             </button>
             <button
               type="button"
               onClick={() => onRespondInvite(false)}
-              className="rounded-lg border border-sky-400/30 text-sky-200 px-2.5 py-1.5 text-xs cursor-pointer"
+              className="rounded-lg border border-white/25 text-white/80 px-2.5 py-1.5 text-xs cursor-pointer"
             >
               Decline
             </button>
@@ -349,255 +393,419 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
       )}
 
-      {/* Middle / Bottom Split: Keep center 3D character clear! */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mt-auto">
-        {/* Left: Player Card, Equipped Gear, Emote & Quests or Discover */}
-        <div className="pointer-events-auto w-full lg:w-[390px] space-y-3">
+      {/* Center Pedestal Callsign Tag & Flanking Party '+' Pedestal Buttons */}
+      <div className="hidden lg:flex items-start justify-center pointer-events-none flex-1 relative min-h-[240px]">
+        {/* Local Hero Overhead Tag */}
+        <div className="absolute top-[11%] left-1/2 -translate-x-1/2 flex items-center gap-2 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
+          <span className="inline-flex items-center gap-1 rounded bg-[#DC2626] px-1.5 py-0.5 font-mono-tabular text-[11px] font-black text-white shadow">
+            {level}
+          </span>
+          <span className="font-display text-lg font-black uppercase tracking-wide text-white">
+            {profile.callsign}
+          </span>
+        </div>
+
+        {/* Left Party '+' Slot */}
+        <button
+          type="button"
+          onClick={onOpenFriends}
+          title="Invite a Friend to Party"
+          className="pointer-events-auto absolute left-[28%] top-[54%] -translate-x-1/2 w-10 h-10 rounded-full bg-[#1C0D2C]/85 border border-white/30 hover:border-[#FACC15] hover:scale-110 text-white flex items-center justify-center shadow-lg transition-transform cursor-pointer"
+        >
+          <Plus className="w-5 h-5" />
+        </button>
+
+        {/* Right Party Slot (shows joined friend tag or '+' button) */}
+        {partyTeammates.length > 0 ? (
+          <div className="absolute left-[72%] top-[22%] -translate-x-1/2 flex items-center gap-1.5 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+            <span className="rounded bg-[#EAB308] px-1.5 py-0.5 font-mono-tabular text-[10px] font-black text-[#1A0926]">
+              {partyTeammates[0].accountLevel}
+            </span>
+            <span className="font-display text-base font-black text-white">
+              {partyTeammates[0].callsign}
+            </span>
+            <span className={`text-[10px] font-mono-tabular font-bold ${partyTeammates[0].ready ? 'text-emerald-300' : 'text-amber-300'}`}>
+              {partyTeammates[0].ready ? 'READY' : 'WAIT'}
+            </span>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              if (otherOnlinePlayers.length > 0) {
+                onInviteToParty(otherOnlinePlayers[0].playerId);
+              } else {
+                onOpenFriends();
+              }
+            }}
+            title={otherOnlinePlayers.length > 0 ? `Invite ${otherOnlinePlayers[0].callsign}` : 'Open Squad'}
+            className="pointer-events-auto absolute left-[72%] top-[54%] -translate-x-1/2 w-10 h-10 rounded-full bg-[#1C0D2C]/85 border border-white/30 hover:border-[#FACC15] hover:scale-110 text-white flex items-center justify-center shadow-lg transition-transform cursor-pointer"
+          >
+            <Plus className="w-5 h-5" />
+          </button>
+        )}
+
+        {/* Top-Right Stylized Season Level Badge (matching Image 1's ring badge) */}
+        <div className="absolute top-3 right-1 flex flex-col items-end gap-1.5">
+          <div className="flex items-center gap-3">
+            <div className="text-right leading-none">
+              <div className="font-display text-lg font-black italic uppercase tracking-wider text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">
+                SEASON LEVEL
+              </div>
+              <div className="text-[10px] font-mono-tabular text-violet-200/90 mt-0.5">
+                {onlineConnected ? `${onlinePlayers.length} Online` : 'Island Ready'} · {activePoi.name}
+              </div>
+            </div>
+            <div className="w-16 h-16 rounded-full bg-gradient-to-br from-[#38BDF8] via-[#4F46E5] to-[#9333EA] p-[3px] shadow-[0_0_24px_rgba(124,58,237,0.85)]">
+              <div className="w-full h-full rounded-full bg-[#160A36] flex items-center justify-center font-display text-3xl font-black italic text-white">
+                {level}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 rounded bg-gradient-to-r from-[#2563EB] to-[#7C3AED] px-3 py-1 -skew-x-12 shadow-lg">
+            <span className="skew-x-12 font-display text-xs font-black italic uppercase tracking-wider text-white">
+              WINS {profile.wins} · ELIMS {profile.elims}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Lower Row: Left Purple Battle Royale Card + Bottom-Right Quick Chips */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mt-auto w-full">
+        {/* Left Floating Deep-Plum Card (Image 1 Signature Card) */}
+        <div className="pointer-events-auto w-full lg:w-[290px] space-y-2.5">
           {navTab === 'quests' ? (
-            <div className="rounded-2xl border border-sky-400/40 bg-[#081538]/92 p-4 shadow-2xl space-y-3">
+            <div className="rounded-2xl border border-white/20 bg-[#260D38]/92 p-4 shadow-2xl space-y-2.5">
               <div className="flex items-center justify-between">
-                <h2 className="font-display text-2xl font-black italic uppercase text-white flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-[#FACC15]" />
-                  Daily Island Quests
+                <h2 className="font-display text-xl font-black italic uppercase text-white">
+                  Daily Quests
                 </h2>
                 <button
                   type="button"
                   onClick={() => setNavTab('play')}
-                  className="text-xs font-mono-tabular text-sky-300 hover:text-white cursor-pointer"
+                  className="text-xs font-bold text-violet-200 hover:text-white cursor-pointer"
                 >
-                  Back to Play
+                  Done
                 </button>
               </div>
-              <div className="space-y-2">
-                {DAILY_QUESTS.map((q) => {
-                  const val =
-                    q.id === 'q_chests'
-                      ? profile.dailyProgress.chests
-                      : q.id === 'q_harvest'
-                      ? profile.dailyProgress.harvest
-                      : profile.dailyProgress.elims;
-                  const pct = Math.min(100, Math.round((val / q.target) * 100));
-                  const done = val >= q.target;
-                  return (
-                    <div
-                      key={q.id}
-                      className="rounded-xl border border-sky-400/25 bg-[#061029] p-3"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-white flex items-center gap-1.5">
-                          {done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
-                          {q.title}
-                        </span>
-                        <span className="font-mono-tabular text-[#FACC15] font-bold">
-                          {q.reward}
-                        </span>
-                      </div>
-                      <div className="mt-2 h-1.5 rounded-full bg-[#0E245E] overflow-hidden">
-                        <div
-                          className={`h-full ${done ? 'bg-emerald-400' : 'bg-[#38BDF8]'}`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                      <div className="mt-1 text-[10px] font-mono-tabular text-sky-300">
-                        {Math.min(val, q.target)} / {q.target}
-                      </div>
+              {DAILY_QUESTS.map((q) => {
+                const val =
+                  q.id === 'q_chests'
+                    ? profile.dailyProgress.chests
+                    : q.id === 'q_harvest'
+                    ? profile.dailyProgress.harvest
+                    : profile.dailyProgress.elims;
+                const pct = Math.min(100, Math.round((val / q.target) * 100));
+                const done = val >= q.target;
+                return (
+                  <div key={q.id} className="rounded-xl bg-white/8 p-2.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs text-white font-semibold">
+                      <span className="truncate">{q.title}</span>
+                      <span className="font-mono-tabular text-[#FACC15] shrink-0">{q.reward}</span>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-sky-400/40 bg-[#081538]/92 p-4 shadow-2xl space-y-3">
-              {/* Player Identity & XP Progress */}
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <FighterAvatar loadout={profile.loadout} size={50} />
-                  <div className="min-w-0">
-                    <div className="font-display text-2xl font-black italic uppercase text-white truncate leading-none">
-                      {profile.callsign}
-                    </div>
-                    <div className="text-[11px] font-mono-tabular text-sky-200 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="text-[#FACC15] font-bold whitespace-nowrap">LVL {level}</span>
-                      <span>·</span>
-                      <span className="whitespace-nowrap">{profile.wins} Wins</span>
-                      <span>·</span>
-                      <span className="whitespace-nowrap">{profile.elims} Elims</span>
+                    <div className="h-1.5 rounded-full bg-black/40 overflow-hidden">
+                      <div
+                        className={`h-full ${done ? 'bg-emerald-400' : 'bg-[#38BDF8]'}`}
+                        style={{ width: `${pct}%` }}
+                      />
                     </div>
                   </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="relative rounded-2xl border border-white/15 bg-[#2A0E3D]/90 p-4 shadow-[0_18px_48px_rgba(0,0,0,0.55)] space-y-3">
+              {/* Huge Bold Stacked Title */}
+              <div className="text-center pt-1 pb-0.5 leading-[0.9]">
+                <div className="font-display text-4xl sm:text-5xl font-black uppercase tracking-tight text-white drop-shadow-[0_3px_8px_rgba(0,0,0,0.55)]">
+                  {activeModeMeta.titleLine1}
                 </div>
-                <button
-                  type="button"
-                  onClick={onTriggerEmote}
-                  className="rounded-lg border border-sky-400/40 bg-[#142B68] hover:bg-[#FACC15] hover:text-[#09132B] px-3 py-1.5 font-display text-sm font-extrabold uppercase text-white cursor-pointer shrink-0"
-                  title="Dance on Lobby Pedestal"
-                >
-                  {activeEmote.name}
-                </button>
+                <div className="font-display text-4xl sm:text-5xl font-black uppercase tracking-tight text-white drop-shadow-[0_3px_8px_rgba(0,0,0,0.55)]">
+                  {activeModeMeta.titleLine2}
+                </div>
               </div>
 
-              <div className="h-1.5 rounded-full bg-[#061029] overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-[#38BDF8] to-[#FACC15]"
-                  style={{ width: `${xpPct}%` }}
-                />
-              </div>
+              {/* Mode / Team / Fill Summary Button (opens clean Mode Picker Popover) */}
+              <button
+                type="button"
+                data-testid="mode-picker-toggle"
+                onClick={() => setModeDrawerOpen((o) => !o)}
+                className="w-full rounded-xl bg-white/15 hover:bg-white/25 border border-white/15 px-3.5 py-2.5 text-sm font-bold text-white flex items-center justify-between gap-2 cursor-pointer transition-colors"
+              >
+                <span className="truncate flex items-center gap-2">
+                  <span className="opacity-80">≡</span>
+                  {modeSummaryLabel}
+                </span>
+                <ChevronDown className={`w-4 h-4 shrink-0 transition-transform ${modeDrawerOpen ? 'rotate-180' : ''}`} />
+              </button>
 
-              {/* Active Equipped Summary */}
-              <div className="grid grid-cols-3 gap-2 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => onOpenWorkshop('outfits')}
-                  className="rounded-lg border border-sky-400/25 bg-[#061029] hover:border-[#FACC15] p-2 text-left cursor-pointer"
-                >
-                  <div className="text-[9px] font-mono-tabular uppercase text-sky-300">Outfit</div>
-                  <div className="font-bold text-white truncate">{activeSkin.name}</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenWorkshop('gear')}
-                  className="rounded-lg border border-sky-400/25 bg-[#061029] hover:border-[#FACC15] p-2 text-left cursor-pointer"
-                >
-                  <div className="text-[9px] font-mono-tabular uppercase text-sky-300">Pickaxe</div>
-                  <div className="font-bold text-white truncate">{activePickaxe.name}</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenWorkshop('gear')}
-                  className="rounded-lg border border-sky-400/25 bg-[#061029] hover:border-[#FACC15] p-2 text-left cursor-pointer"
-                >
-                  <div className="text-[9px] font-mono-tabular uppercase text-sky-300">Glider</div>
-                  <div className="font-bold text-white truncate">{activeGlider.name}</div>
-                </button>
-              </div>
+              {/* Inline Team Size Row (Quick 1-tap access without opening drawer) */}
+              {lobbyMode !== 'tutorial' && (
+                <div className="flex items-center justify-between gap-1">
+                  {(['solo', 'duo', 'trio', 'squad'] as const).map((tm) => (
+                    <button
+                      key={tm}
+                      type="button"
+                      data-testid={`team-mode-${tm}`}
+                      onClick={() => onSelectTeamMode(tm)}
+                      className={`flex-1 rounded-lg py-1.5 text-[10px] font-mono-tabular font-black uppercase cursor-pointer transition-colors ${
+                        teamMode === tm
+                          ? 'bg-white text-[#1D0A2B]'
+                          : 'bg-white/10 text-violet-100 hover:bg-white/20'
+                      }`}
+                    >
+                      {tm}
+                    </button>
+                  ))}
+                  {teamMode !== 'solo' && (
+                    <button
+                      type="button"
+                      data-testid="team-fill-toggle"
+                      onClick={onToggleFill}
+                      className={`rounded-lg px-2 py-1.5 text-[10px] font-mono-tabular font-black uppercase cursor-pointer shrink-0 ${
+                        fill
+                          ? 'bg-emerald-400 text-[#052E16]'
+                          : 'bg-white/10 text-white/75'
+                      }`}
+                    >
+                      {fill ? 'FILL' : 'NO'}
+                    </button>
+                  )}
+                </div>
+              )}
 
-              {/* Online Squad Quick Challenge */}
-              {onlineSquadFriends.length > 0 && (
-                <div className="pt-2 border-t border-sky-400/20 flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-emerald-300 font-semibold flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                    {onlineSquadFriends[0].callsign} Online
-                  </span>
+              {/* Golden-Lilac Accent Secondary Button (analogous to Equip A Sprite) */}
+              <button
+                type="button"
+                onClick={() => onOpenWorkshop('outfits')}
+                className="w-full rounded-xl bg-gradient-to-r from-[#FFF5CC] via-[#FDE68A] to-[#F5D0FE] hover:brightness-105 text-[#1A0926] py-2.5 px-3 font-display text-base font-black uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer shadow"
+              >
+                <span className="truncate">{activeSkin.name} · Locker</span>
+              </button>
+
+              {/* Primary Fortnite Yellow PLAY! / READY UP Button */}
+              {party && party.members.length >= 2 && lobbyMode !== 'tutorial' ? (() => {
+                const me = party.members.find((m) => m.playerId === wsPlayerId);
+                const myReady = Boolean(me?.ready);
+                const readyCount = party.members.filter((m) => m.ready).length;
+                return (
                   <button
                     type="button"
-                    onClick={() => onChallengeFriend(onlineSquadFriends[0].playerId)}
-                    className="rounded bg-[#1D4ED8] hover:bg-[#FACC15] hover:text-[#09132B] px-2.5 py-1 text-[11px] font-bold uppercase text-white cursor-pointer"
+                    data-testid="party-ready-btn"
+                    onClick={onTogglePartyReady}
+                    className={`w-full rounded-xl py-3 font-display text-2xl font-black uppercase tracking-wider shadow-lg flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-[0.98] ${
+                      myReady
+                        ? 'bg-emerald-400 text-[#052E16]'
+                        : 'bg-[#FACC15] hover:bg-[#FDE047] text-[#1A0926]'
+                    }`}
                   >
-                    Invite 1v1
+                    <CheckCircle2 className="w-5 h-5" />
+                    {myReady ? `READY (${readyCount}/${party.members.length})` : `READY UP (${readyCount}/${party.members.length})`}
                   </button>
+                );
+              })() : (
+                <button
+                  type="button"
+                  data-testid="play-match-btn"
+                  onClick={onStartMatch}
+                  className="w-full rounded-xl bg-[#FACC15] hover:bg-[#FDE047] text-[#1A0926] py-3 font-display text-2xl font-black uppercase tracking-wider shadow-[0_8px_24px_rgba(250,204,21,0.45)] cursor-pointer transition-transform active:scale-[0.98]"
+                >
+                  PLAY!
+                </button>
+              )}
+
+              {/* Active Party Strip or Online Quick Invite */}
+              {party && party.members.length > 0 && (
+                <div className="pt-2 border-t border-white/15 space-y-1.5" data-testid="party-panel">
+                  <div className="flex items-center justify-between text-[10px] font-mono-tabular text-violet-200 uppercase">
+                    <span className="font-bold flex items-center gap-1">
+                      <Users className="w-3 h-3 text-[#FACC15]" />
+                      Party {party.members.length}/4 · {party.teamMode}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onLeaveParty}
+                      className="text-rose-300 hover:text-rose-200 font-bold cursor-pointer"
+                    >
+                      Leave
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {party.members.map((pm) => (
+                      <span
+                        key={pm.playerId}
+                        className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                          pm.ready ? 'bg-emerald-500/30 text-emerald-200' : 'bg-white/10 text-white'
+                        }`}
+                      >
+                        {pm.isLeader ? '★ ' : ''}{pm.callsign}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {otherOnlinePlayers.length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-1">
+                  {otherOnlinePlayers.slice(0, 3).map((op) => (
+                    <button
+                      key={op.playerId}
+                      type="button"
+                      onClick={() => onInviteToParty(op.playerId)}
+                      className="rounded-lg bg-white/12 hover:bg-white/25 px-2 py-1 text-[10px] font-mono-tabular font-bold text-white cursor-pointer"
+                    >
+                      + Invite {op.callsign}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Expandable Mode, POI & Bot Count Drawer */}
+              {modeDrawerOpen && (
+                <div className="lg:absolute lg:left-[calc(100%+12px)] lg:bottom-0 lg:w-[340px] rounded-2xl border border-white/20 bg-[#210A30]/95 p-3.5 shadow-2xl space-y-3 z-30">
+                  <div className="flex items-center justify-between">
+                    <span className="font-display text-sm font-black italic uppercase tracking-wider text-[#FACC15]">
+                      Select Island &amp; Mode
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setModeDrawerOpen(false)}
+                      className="text-white/70 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {DISCOVER_MODES.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onSelectMode(m.id)}
+                        className={`rounded-xl border p-2 text-left cursor-pointer bg-gradient-to-br ${m.accent} ${
+                          lobbyMode === m.id ? 'border-[#FACC15] ring-1 ring-[#FACC15]' : 'border-white/15 opacity-85 hover:opacity-100'
+                        }`}
+                      >
+                        <div className="font-display text-sm font-black italic uppercase text-white leading-tight">
+                          {m.titleLine1} {m.titleLine2}
+                        </div>
+                        <div className="text-[9px] font-mono-tabular text-sky-100/90 mt-0.5 truncate">
+                          {m.badge}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+
+                  {lobbyMode !== 'tutorial' && (
+                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/15">
+                      <div>
+                        <label className="text-[9px] font-mono-tabular uppercase text-violet-200 flex items-center gap-1 mb-1">
+                          <MapPin className="w-3 h-3 text-[#FACC15]" />
+                          Drop POI
+                        </label>
+                        <select
+                          value={selectedIslandSeed}
+                          onChange={(e) => onSelectIslandSeed(Number(e.target.value))}
+                          className="w-full rounded-lg border border-white/20 bg-[#12051B] px-2 py-1 text-xs font-semibold text-white"
+                        >
+                          {ISLAND_POIS.map((poi, idx) => (
+                            <option key={poi.id} value={idx + 1}>
+                              {poi.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[9px] font-mono-tabular uppercase text-violet-200 flex items-center gap-1 mb-1">
+                          <Swords className="w-3 h-3 text-sky-300" />
+                          Players
+                        </label>
+                        <select
+                          value={selectedBotCount}
+                          onChange={(e) => onSelectBotCount(Number(e.target.value))}
+                          className="w-full rounded-lg border border-white/20 bg-[#12051B] px-2 py-1 text-xs font-semibold text-white"
+                        >
+                          <option value={49}>50 Players</option>
+                          <option value={19}>20 Players</option>
+                          <option value={7}>8 Players</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+
+                  {onlineSquadFriends.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onChallengeFriend(onlineSquadFriends[0].playerId)}
+                      className="w-full rounded-lg bg-[#2563EB] hover:bg-[#3B82F6] py-1.5 text-xs font-bold uppercase text-white cursor-pointer"
+                    >
+                      Challenge {onlineSquadFriends[0].callsign} (1v1)
+                    </button>
+                  )}
                 </div>
               )}
             </div>
           )}
         </div>
 
-        {/* Right: Discover 4 Official Modes + Drop POI + PLAY Button */}
-        <div className="pointer-events-auto w-full lg:w-[440px] rounded-2xl border border-sky-400/45 bg-[#081538]/92 p-4 shadow-2xl space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-mono-tabular uppercase tracking-widest text-[#FACC15] font-bold flex items-center gap-1.5">
-              <Compass className="w-3.5 h-3.5" />
-              Discover · By Epic
-            </span>
-            <span className="text-[11px] font-mono-tabular text-sky-200 flex items-center gap-1">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  onlineConnected ? 'bg-emerald-400' : 'bg-sky-400'
-                }`}
-              />
-              {onlineConnected ? `${onlinePlayers.length} Online` : 'Island Ready'}
-            </span>
-          </div>
-
-          {/* ONLY the 4 Official Modes */}
-          <div className="grid grid-cols-2 gap-2">
-            {DISCOVER_MODES.map((m) => {
-              const selected = lobbyMode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => onSelectMode(m.id)}
-                  className={`rounded-xl border-2 p-2.5 text-left cursor-pointer transition-all bg-gradient-to-br ${
-                    m.accent
-                  } ${
-                    selected
-                      ? 'border-[#FACC15] ring-2 ring-[#FACC15]/40'
-                      : 'border-sky-400/25 opacity-85 hover:opacity-100'
-                  }`}
-                >
-                  <div className="font-display text-lg font-black italic uppercase text-white leading-tight">
-                    {m.title}
-                  </div>
-                  <div className="text-[10px] font-mono-tabular text-sky-200/90 mt-0.5 truncate">
-                    {m.badge}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Selected Mode Details + Drop POI + Lobby Bot Count */}
-          <div className="rounded-xl border border-sky-400/25 bg-[#061029] p-3 space-y-2.5">
-            <div className="text-xs text-sky-100">{activeModeMeta.subtitle}</div>
-
-            {lobbyMode !== 'tutorial' && (
-              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-sky-400/15">
-                <div>
-                  <label className="text-[10px] font-mono-tabular uppercase text-sky-300 flex items-center gap-1 mb-1">
-                    <MapPin className="w-3 h-3 text-[#FACC15]" />
-                    Island POI Focus
-                  </label>
-                  <select
-                    value={selectedIslandSeed}
-                    onChange={(e) => onSelectIslandSeed(Number(e.target.value))}
-                    className="w-full rounded-lg border border-sky-400/30 bg-[#0D2154] px-2 py-1 text-xs font-semibold text-white"
-                  >
-                    {ISLAND_POIS.map((poi, idx) => (
-                      <option key={poi.id} value={idx + 1}>
-                        {poi.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-[10px] font-mono-tabular uppercase text-sky-300 flex items-center gap-1 mb-1">
-                    <Swords className="w-3 h-3 text-sky-300" />
-                    Lobby Players
-                  </label>
-                  <select
-                    value={selectedBotCount}
-                    onChange={(e) => onSelectBotCount(Number(e.target.value))}
-                    className="w-full rounded-lg border border-sky-400/30 bg-[#0D2154] px-2 py-1 text-xs font-semibold text-white"
-                  >
-                    <option value={49}>50 Players (Full Royale)</option>
-                    <option value={19}>20 Players (Quick Match)</option>
-                    <option value={7}>8 Players (Skirmish)</option>
-                  </select>
-                </div>
+        {/* Bottom-Right Quick Action Chips (Image 1 Layout) */}
+        <div className="pointer-events-auto flex flex-col items-end gap-2">
+          <div className="flex items-center gap-2">
+            {/* Level Progress Square */}
+            <button
+              type="button"
+              onClick={onOpenBattlePass}
+              title={`Level ${level} · ${xpPct}% to next level`}
+              className="w-14 h-14 rounded-2xl border border-white/25 bg-[#1B0B2A]/80 hover:border-[#FACC15] flex flex-col items-center justify-center cursor-pointer transition-colors"
+            >
+              <span className="text-[9px] font-mono-tabular font-bold text-violet-200 leading-none">LVL</span>
+              <span className="font-display text-2xl font-black italic text-white leading-none">{level}</span>
+              <div className="w-9 h-1 rounded-full bg-white/15 mt-1 overflow-hidden">
+                <div className="h-full bg-[#FACC15]" style={{ width: `${xpPct}%` }} />
               </div>
-            )}
+            </button>
 
-            <div className="text-[10px] font-mono-tabular text-sky-300/85 flex items-center justify-between">
-              <span className="flex items-center gap-1">
-                {lobbyMode === 'zero_build' ? (
-                  <Shield className="w-3 h-3 text-sky-300" />
-                ) : (
-                  <Zap className="w-3 h-3 text-[#FACC15]" />
-                )}
-                Start: Pickaxe Only · Empty Slots
-              </span>
-              <span>{activePoi.name}</span>
-            </div>
+            {/* Emote Button */}
+            <button
+              type="button"
+              onClick={onTriggerEmote}
+              title={`Emote: ${activeEmote.name}`}
+              className="w-14 h-14 rounded-2xl border border-white/25 bg-[#1B0B2A]/80 hover:border-[#FACC15] text-white flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <Music className="w-6 h-6" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onStartMatch}
-            className="w-full rounded-xl bg-[#FACC15] hover:bg-[#FDE047] text-[#09132B] py-3.5 font-display text-3xl font-black italic uppercase tracking-wider shadow-[0_10px_28px_rgba(250,204,21,0.38)] flex items-center justify-center gap-2.5 cursor-pointer transition-transform active:scale-[0.99]"
-          >
-            <Play className="w-6 h-6 fill-current" />
-            PLAY!
-          </button>
+          <div className="flex items-center gap-3 text-xs font-semibold text-white/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
+            <button
+              type="button"
+              onClick={() => {
+                setChatOpen((v) => {
+                  const next = !v;
+                  if (next) onClearUnreadChat();
+                  return next;
+                });
+              }}
+              className="flex items-center gap-1.5 hover:text-white cursor-pointer"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              Chat
+            </button>
+            <button
+              type="button"
+              onClick={onTriggerEmote}
+              className="hover:text-white cursor-pointer"
+            >
+              Emote
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenWorkshop('outfits')}
+              className="hover:text-white cursor-pointer"
+            >
+              Locker
+            </button>
+          </div>
         </div>
       </div>
 

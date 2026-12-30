@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CombatHud, PostMatchOutcome } from './components/CombatHud';
 import { LoadingSplash } from './components/LoadingSplash';
+import { MatchmakingOverlay } from './components/MatchmakingOverlay';
 import { OnboardingModal } from './components/OnboardingModal';
 import { LockerShopTab, RigWorkshopModal } from './components/RigWorkshopModal';
 import { FriendsModal, SettingsModal } from './components/SocialModals';
 import { SpireMapModal } from './components/SpireMapModal';
 import { IncomingInvite, OnlinePlayerEntry, TitleScreen } from './components/TitleScreen';
+import lobbyCosmicBackdrop from './assets/images/lobby_cosmic_swirl_1798627854416.jpg';
 import { Arena3DEngine, MatchStartConfig, VirtualInputState } from './game/arenaEngine';
 import { soundEngine } from './game/audio';
 import {
@@ -44,9 +46,11 @@ import {
   LootPickupMode,
   MatchMode,
   MatchParticipant,
+  PartyState,
   PickaxeId,
   PlayerProfile,
   SkinId,
+  TeamMode,
 } from './game/types';
 
 const STORAGE_KEY = 'fortnite_profile_v1';
@@ -180,7 +184,7 @@ const INITIAL_SNAPSHOT: CombatSnapshot = {
   playerX: 0,
   playerZ: 0,
   playerYaw: 0,
-  islandRadius: 185,
+  islandRadius: 250,
   minimapRivals: [],
   rivalName: 'TiltedKing',
   rivalLevel: 12,
@@ -254,6 +258,13 @@ export default function App() {
   const [pendingGifts, setPendingGifts] = useState<GiftBundle[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [matchmakingActive, setMatchmakingActive] = useState(false);
+  const [matchmakingMode, setMatchmakingMode] = useState<LobbyPlayMode>('battle_royale');
+  const [matchmakingCountdown, setMatchmakingCountdown] = useState(0);
+  const [matchmakingQueueSize, setMatchmakingQueueSize] = useState(0);
+  const [teamMode, setTeamMode] = useState<TeamMode>('solo');
+  const [fill, setFill] = useState<boolean>(true);
+  const [party, setParty] = useState<PartyState | null>(null);
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<Arena3DEngine | null>(null);
@@ -261,6 +272,16 @@ export default function App() {
   const tabSuffixRef = useRef<string>(getTabSessionSuffix());
   const wsPlayerIdRef = useRef<string>('');
   const activeRoomIdRef = useRef<string | null>(null);
+  const matchmakingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const matchmakingModeRef = useRef<LobbyPlayMode>('battle_royale');
+  const selectedIslandSeedRef = useRef<number>(selectedIslandSeed);
+  const selectedBotCountRef = useRef<number>(selectedBotCount);
+  const teamModeRef = useRef<TeamMode>(teamMode);
+  const fillRef = useRef<boolean>(fill);
+  selectedIslandSeedRef.current = selectedIslandSeed;
+  selectedBotCountRef.current = selectedBotCount;
+  teamModeRef.current = teamMode;
+  fillRef.current = fill;
   const profileRef = useRef(profile);
   profileRef.current = profile;
   wsPlayerIdRef.current = `${profile.playerId}__${tabSuffixRef.current}`;
@@ -270,6 +291,19 @@ export default function App() {
     harvest: 0,
     elims: 0,
   });
+
+  const clearMatchmakingTimer = useCallback(() => {
+    if (matchmakingTimerRef.current !== null) {
+      clearInterval(matchmakingTimerRef.current);
+      matchmakingTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearMatchmakingTimer();
+    };
+  }, [clearMatchmakingTimer]);
 
   // Dismiss loading splash after brief warmup
   useEffect(() => {
@@ -383,13 +417,16 @@ export default function App() {
       mode: MatchMode,
       islandSeed: number,
       participants: MatchParticipant[],
-      options?: { isServerAuthoritative?: boolean; quickDrop?: boolean },
+      options?: { isServerAuthoritative?: boolean; quickDrop?: boolean; teamMode?: TeamMode; fill?: boolean },
     ) => {
       const engine = engineRef.current;
       if (!engine) return;
       const sanitized = sanitizeMatchParticipants(participants);
       if (sanitized.length < 2) return;
 
+      clearMatchmakingTimer();
+      setMatchmakingActive(false);
+      setMatchmakingCountdown(0);
       setShowSplash(false);
       setBattlePassOpen(false);
       setWorkshopOpen(false);
@@ -407,6 +444,8 @@ export default function App() {
 
       const matchCfg: MatchStartConfig = {
         mode,
+        teamMode: options?.teamMode ?? teamModeRef.current,
+        fill: options?.fill ?? fillRef.current,
         islandSeed,
         participants: sanitized,
         lootPickupMode: profileRef.current.lootPickupMode ?? 'manual',
@@ -483,7 +522,7 @@ export default function App() {
       lastMatchConfigRef.current = matchCfg;
       engine.startMatch(matchCfg);
     },
-    [],
+    [clearMatchmakingTimer],
   );
 
   // ?fight= DNA URL 1v1 challenge support
@@ -580,11 +619,75 @@ export default function App() {
           });
         } else if (msg.type === 'invite:incoming') {
           setIncomingInvite({
+            kind: 'duel',
             fromPlayerId: String(msg.fromPlayerId),
             fromCallsign: String(msg.fromCallsign),
             fromLevel: Number(msg.fromLevel) || 1,
             fromLoadout: sanitizeLoadout(msg.fromLoadout as Partial<FighterLoadout>),
           });
+        } else if (msg.type === 'party:incoming') {
+          const rawTm = String(msg.teamMode || 'duo');
+          setIncomingInvite({
+            kind: 'party',
+            partyId: String(msg.partyId || ''),
+            teamMode: (rawTm === 'solo' || rawTm === 'trio' || rawTm === 'squad' ? rawTm : 'duo') as TeamMode,
+            fromPlayerId: String(msg.fromPlayerId),
+            fromCallsign: String(msg.fromCallsign),
+            fromLevel: Number(msg.fromLevel) || 1,
+            fromLoadout: sanitizeLoadout(msg.fromLoadout as Partial<FighterLoadout>),
+          });
+        } else if (msg.type === 'party:update') {
+          const nextParty = (msg.party ?? null) as PartyState | null;
+          setParty(nextParty);
+          if (nextParty) {
+            setTeamMode(nextParty.teamMode);
+            setFill(nextParty.fill);
+          }
+        } else if (msg.type === 'party:launch') {
+          const launchMode = (
+            msg.mode === 'zero_build' || msg.mode === 'reload' ? msg.mode : 'battle_royale'
+          ) as 'battle_royale' | 'zero_build' | 'reload';
+          const launchTm = (
+            msg.teamMode === 'solo' || msg.teamMode === 'duo' || msg.teamMode === 'trio' || msg.teamMode === 'squad'
+              ? msg.teamMode
+              : 'duo'
+          ) as TeamMode;
+          const launchFill = msg.fill !== false;
+          const launchSeed = Math.max(1, Number(msg.islandSeed) || 1);
+          const launchBots = Math.max(4, Math.min(49, Number(msg.botCount) || 19));
+          const members = Array.isArray(msg.members) ? msg.members : [];
+          const p = profileRef.current;
+          const myLvl = calculateLevelFromXp(p.xp).level;
+          const partyParticipants: MatchParticipant[] = members
+            .filter((m: Record<string, unknown>) => String(m.playerId) !== wsPlayerIdRef.current)
+            .map((m: Record<string, unknown>, i: number) => ({
+              id: String(m.playerId),
+              callsign: String(m.callsign || `ALLY_${i + 1}`),
+              team: 1,
+              isLocalPlayer: false,
+              accountLevel: Number(m.accountLevel) || 1,
+              loadout: sanitizeLoadout(m.loadout as Partial<FighterLoadout>),
+              spawnIndex: i + 1,
+            }));
+          const built = createRoyaleParticipants({
+            playerId: p.playerId,
+            playerCallsign: p.callsign,
+            playerLevel: myLvl,
+            playerLoadout: p.loadout,
+            islandSeed: launchSeed,
+            botCount: launchBots,
+            handlePool: SHADOW_PLAYER_HANDLES,
+            seedOffset: p.heuristics.matchesLogged,
+            skinPool: BOT_SKIN_POOL,
+            pickaxePool: PICKAXES.map((px) => px.id),
+            gliderPool: GLIDERS.map((gl) => gl.id),
+            backGearPool: LOCKER_EXTRAS.filter((ex) => ex.category === 'backgear').map((ex) => ex.id),
+            teamMode: launchTm,
+            fill: launchFill,
+            partyMembers: partyParticipants,
+          });
+          setIncomingInvite(null);
+          launchMatch(launchMode, launchSeed, built, { teamMode: launchTm, fill: launchFill });
         } else if (msg.type === 'match:start') {
           const incomingRoomId = String(msg.roomId || '');
           if (incomingRoomId && activeRoomIdRef.current === incomingRoomId) return;
@@ -637,6 +740,16 @@ export default function App() {
           ) {
             setUnreadChatCount((c) => Math.min(99, c + 1));
           }
+        } else if (msg.type === 'queue:status') {
+          const nextSize = Number(msg.queueSize);
+          if (Number.isFinite(nextSize)) {
+            setMatchmakingQueueSize(Math.max(0, nextSize));
+          }
+          if (msg.queued === false) {
+            clearMatchmakingTimer();
+            setMatchmakingActive(false);
+            setMatchmakingCountdown(0);
+          }
         }
       };
 
@@ -660,7 +773,7 @@ export default function App() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [launchMatch]);
+  }, [launchMatch, clearMatchmakingTimer]);
 
   // Keep WebSocket profile & Squad friend IDs synced after onboarding/friend adds
   useEffect(() => {
@@ -701,8 +814,14 @@ export default function App() {
         pickaxePool: PICKAXES.map((px) => px.id),
         gliderPool: GLIDERS.map((gl) => gl.id),
         backGearPool: LOCKER_EXTRAS.filter((ex) => ex.category === 'backgear').map((ex) => ex.id),
+        teamMode: teamModeRef.current,
+        fill: fillRef.current,
       });
-      launchMatch(mode, islandSeed, participants, { quickDrop });
+      launchMatch(mode, islandSeed, participants, {
+        quickDrop,
+        teamMode: teamModeRef.current,
+        fill: fillRef.current,
+      });
     },
     [launchMatch],
   );
@@ -737,13 +856,63 @@ export default function App() {
     );
   }, [launchMatch]);
 
+  const handleCancelMatchmaking = useCallback(() => {
+    clearMatchmakingTimer();
+    setMatchmakingActive(false);
+    setMatchmakingCountdown(0);
+    setMatchmakingQueueSize(0);
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'queue:leave' }));
+    }
+  }, [clearMatchmakingTimer]);
+
+  const handleDropNowFromQueue = useCallback(() => {
+    const mode = matchmakingModeRef.current === 'tutorial' ? 'battle_royale' : matchmakingModeRef.current;
+    clearMatchmakingTimer();
+    setMatchmakingActive(false);
+    setMatchmakingCountdown(0);
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'queue:leave' }));
+    }
+    startRoyaleMode(mode, selectedIslandSeedRef.current, selectedBotCountRef.current, false);
+  }, [clearMatchmakingTimer, startRoyaleMode]);
+
   const launchSelectedLobbyMode = useCallback(() => {
     if (lobbyMode === 'tutorial') {
       startTutorial();
-    } else {
-      startRoyaleMode(lobbyMode, selectedIslandSeed, selectedBotCount, false);
+      return;
     }
-  }, [lobbyMode, selectedIslandSeed, selectedBotCount, startRoyaleMode, startTutorial]);
+    clearMatchmakingTimer();
+    const targetMode = lobbyMode;
+    matchmakingModeRef.current = targetMode;
+    setMatchmakingMode(targetMode);
+    setMatchmakingActive(true);
+    setMatchmakingCountdown(3);
+    setMatchmakingQueueSize(1);
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'queue:join', mode: targetMode }));
+    }
+    let remaining = 3;
+    matchmakingTimerRef.current = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearMatchmakingTimer();
+        setMatchmakingCountdown(0);
+        setMatchmakingActive(false);
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'queue:leave' }));
+        }
+        startRoyaleMode(
+          targetMode,
+          selectedIslandSeedRef.current,
+          selectedBotCountRef.current,
+          false,
+        );
+      } else {
+        setMatchmakingCountdown(remaining);
+      }
+    }, 1000);
+  }, [lobbyMode, clearMatchmakingTimer, startRoyaleMode, startTutorial]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -769,6 +938,7 @@ export default function App() {
         !friendsOpen &&
         !settingsOpen &&
         !incomingInvite &&
+        !matchmakingActive &&
         e.code === 'Enter'
       ) {
         e.preventDefault();
@@ -794,6 +964,7 @@ export default function App() {
     friendsOpen,
     settingsOpen,
     incomingInvite,
+    matchmakingActive,
     launchSelectedLobbyMode,
   ]);
 
@@ -1040,6 +1211,23 @@ export default function App() {
           : undefined
       }
     >
+      {/* Cosmic Purple & Gold Lobby Backdrop (visible behind transparent 3D hero on Title Screen) */}
+      {screen === 'title' && (
+        <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden bg-[#160726]">
+          <img
+            src={lobbyCosmicBackdrop}
+            alt=""
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover object-center opacity-95"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#1A0830]/45 via-transparent to-[#0B0418]/70" />
+          {/* Glowing Lobby Stage Pedestals (Center Hero + Flanking Party Slots) */}
+          <div className="absolute left-1/2 bottom-[7%] sm:bottom-[8%] -translate-x-1/2 w-[260px] h-[52px] sm:w-[320px] sm:h-[60px] rounded-[50%] bg-white/90 shadow-[0_0_48px_rgba(255,255,255,0.85),0_0_95px_rgba(56,189,248,0.65)] border-[6px] border-[#38BDF8]/80" />
+          <div className="hidden lg:block absolute left-[28%] bottom-[13%] -translate-x-1/2 w-[170px] h-[34px] rounded-[50%] bg-[#180D2B]/75 border-2 border-white/25 shadow-[0_0_24px_rgba(192,132,252,0.3)]" />
+          <div className="hidden lg:block absolute left-[72%] bottom-[13%] -translate-x-1/2 w-[170px] h-[34px] rounded-[50%] bg-[#180D2B]/75 border-2 border-white/25 shadow-[0_0_24px_rgba(56,189,248,0.35)]" />
+        </div>
+      )}
+
       {/* Full-Viewport 3D WebGL Canvas Mount */}
       <div
         ref={canvasMountRef}
@@ -1059,6 +1247,9 @@ export default function App() {
         <TitleScreen
           profile={profile}
           lobbyMode={lobbyMode}
+          teamMode={teamMode}
+          fill={fill}
+          party={party}
           selectedIslandSeed={selectedIslandSeed}
           selectedBotCount={selectedBotCount}
           matchSnapshot={snapshot}
@@ -1067,6 +1258,19 @@ export default function App() {
           incomingInvite={incomingInvite}
           incomingGifts={pendingGifts}
           onSelectMode={setLobbyMode}
+          onSelectTeamMode={(tm) => {
+            setTeamMode(tm);
+            if (party && wsRef.current?.readyState === WebSocket.OPEN) {
+              wsRef.current.send(JSON.stringify({ type: 'party:config', teamMode: tm, fill }));
+            }
+          }}
+          onToggleFill={() => {
+            const next = !fill;
+            setFill(next);
+            if (party && wsRef.current?.readyState === WebSocket.OPEN) {
+              wsRef.current.send(JSON.stringify({ type: 'party:config', teamMode, fill: next }));
+            }
+          }}
           onSelectIslandSeed={setSelectedIslandSeed}
           onSelectBotCount={setSelectedBotCount}
           onStartMatch={launchSelectedLobbyMode}
@@ -1085,15 +1289,54 @@ export default function App() {
             }
             wsRef.current.send(JSON.stringify({ type: 'invite:send', targetPlayerId }));
           }}
-          onRespondInvite={(accepted) => {
-            if (!incomingInvite) return;
-            wsRef.current?.send(
+          onInviteToParty={(targetPlayerId) => {
+            if (wsRef.current?.readyState !== WebSocket.OPEN) {
+              setInviteBanner({ tone: 'error', text: 'Reconnecting to Island server...' });
+              return;
+            }
+            const nextTm = teamMode === 'solo' ? 'duo' : teamMode;
+            if (teamMode === 'solo') setTeamMode('duo');
+            wsRef.current.send(JSON.stringify({ type: 'party:invite', targetPlayerId, teamMode: nextTm, fill }));
+          }}
+          onTogglePartyReady={() => {
+            if (wsRef.current?.readyState !== WebSocket.OPEN || !party) return;
+            const me = party.members.find((m) => m.playerId === wsPlayerIdRef.current);
+            wsRef.current.send(
               JSON.stringify({
-                type: 'invite:respond',
-                fromPlayerId: incomingInvite.fromPlayerId,
-                accepted,
+                type: 'party:ready',
+                ready: !me?.ready,
+                mode: lobbyMode === 'tutorial' ? 'battle_royale' : lobbyMode,
+                islandSeed: selectedIslandSeed,
+                botCount: selectedBotCount,
               }),
             );
+          }}
+          onLeaveParty={() => {
+            if (wsRef.current?.readyState === WebSocket.OPEN) {
+              wsRef.current.send(JSON.stringify({ type: 'party:leave' }));
+            }
+            setParty(null);
+          }}
+          onRespondInvite={(accepted) => {
+            if (!incomingInvite) return;
+            if (incomingInvite.kind === 'party') {
+              wsRef.current?.send(
+                JSON.stringify({
+                  type: 'party:respond',
+                  partyId: incomingInvite.partyId,
+                  fromPlayerId: incomingInvite.fromPlayerId,
+                  accepted,
+                }),
+              );
+            } else {
+              wsRef.current?.send(
+                JSON.stringify({
+                  type: 'invite:respond',
+                  fromPlayerId: incomingInvite.fromPlayerId,
+                  accepted,
+                }),
+              );
+            }
             setIncomingInvite(null);
           }}
           onClaimGifts={handleClaimGifts}
@@ -1146,6 +1389,11 @@ export default function App() {
           onCompleteTutorial={() => engineRef.current?.completeTutorial()}
           onAddFriendFromMatch={handleAddFriendFromMatch}
           onSelectSlot={(slot) => engineRef.current?.setActiveSlot(slot)}
+          onSwapSlots={(a, b) => engineRef.current?.swapHotbarSlots(a, b)}
+          onAutoSortSlots={(sortMode) => engineRef.current?.autoSortHotbar(sortMode)}
+          onMoveSlot={(slot, dir) => engineRef.current?.moveHotbarSlot(slot, dir)}
+          onDropSlot={(slot) => engineRef.current?.dropHotbarSlot(slot)}
+          onDropActiveSlot={() => engineRef.current?.dropActiveHotbarSlot()}
           onCycleMaterial={() => engineRef.current?.cycleBuildMaterial()}
           onEndMatchEarly={() => engineRef.current?.endMatchEarly()}
           onSetAds={(held) => engineRef.current?.setAdsHeld(held)}
@@ -1176,6 +1424,29 @@ export default function App() {
         />
       )}
 
+      {/* Matchmaking Queue Overlay */}
+      <MatchmakingOverlay
+        visible={matchmakingActive && screen === 'title'}
+        mode={matchmakingMode}
+        onlineCount={onlinePlayers.length}
+        queueSize={matchmakingQueueSize}
+        onlineConnected={onlineConnected}
+        participants={[
+          {
+            id: profile.playerId,
+            callsign: profile.callsign,
+            team: 1,
+            isLocalPlayer: true,
+            accountLevel: calculateLevelFromXp(profile.xp).level,
+            loadout: profile.loadout,
+            spawnIndex: 0,
+          },
+        ]}
+        countdownSeconds={matchmakingCountdown}
+        onCancel={handleCancelMatchmaking}
+        onDropNow={handleDropNowFromQueue}
+      />
+
       {/* Battle Pass Modal (Whole Skins + Gear + V-Bucks) */}
       {battlePassOpen && (
         <SpireMapModal
@@ -1184,6 +1455,16 @@ export default function App() {
           onEquipSkin={(skinId) =>
             setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, skinId } }))
           }
+          onOpenLocker={() => {
+            setBattlePassOpen(false);
+            setWorkshopTab('outfits');
+            setWorkshopOpen(true);
+          }}
+          onOpenShop={() => {
+            setBattlePassOpen(false);
+            setWorkshopTab('shop');
+            setWorkshopOpen(true);
+          }}
           onClose={() => setBattlePassOpen(false)}
         />
       )}

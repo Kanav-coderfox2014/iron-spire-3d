@@ -39,6 +39,9 @@ import {
   LootPickupMode,
   LootSpawn,
   MovementItemId,
+  PartyMember,
+  PartyState,
+  TeamMode,
 } from './src/game/types';
 
 interface StoredPlayer {
@@ -167,8 +170,92 @@ const clientsBySocket = new Map<WebSocket, LiveClient>();
 const clientsByPlayerId = new Map<string, LiveClient>();
 const quickQueue: Array<{ playerId: string; mode: 'battle_royale' | 'zero_build' | 'reload' }> = [];
 const rooms = new Map<string, MatchRoom>();
+interface ServerParty {
+  partyId: string;
+  leaderId: string;
+  teamMode: TeamMode;
+  fill: boolean;
+  members: Map<string, { playerId: string; callsign: string; accountLevel: number; loadout: FighterLoadout; ready: boolean }>;
+}
+const parties = new Map<string, ServerParty>();
+const partyIdByPlayerId = new Map<string, string>();
 let chatHistory: ChatMessage[] = [];
 const seenClientChatKeys = new Map<string, number>();
+
+function serializeParty(p: ServerParty): PartyState {
+  const members: PartyMember[] = Array.from(p.members.values()).map((m) => ({
+    playerId: m.playerId,
+    callsign: m.callsign,
+    accountLevel: m.accountLevel,
+    loadout: m.loadout,
+    ready: m.ready,
+    isLeader: m.playerId === p.leaderId,
+  }));
+  return {
+    partyId: p.partyId,
+    leaderId: p.leaderId,
+    teamMode: p.teamMode,
+    fill: p.fill,
+    members,
+  };
+}
+
+function broadcastPartyUpdate(p: ServerParty): void {
+  const payload = { type: 'party:update', party: serializeParty(p) };
+  for (const pid of p.members.keys()) {
+    const c = clientsByPlayerId.get(pid);
+    if (c) sendJson(c.ws, payload);
+  }
+}
+
+function removePlayerFromParty(playerId: string): void {
+  const pid = partyIdByPlayerId.get(playerId);
+  if (!pid) return;
+  partyIdByPlayerId.delete(playerId);
+  const p = parties.get(pid);
+  const leaver = clientsByPlayerId.get(playerId);
+  if (leaver) sendJson(leaver.ws, { type: 'party:update', party: null });
+  if (!p) return;
+  p.members.delete(playerId);
+  if (p.members.size === 0) {
+    parties.delete(pid);
+    return;
+  }
+  if (p.leaderId === playerId) {
+    const nextLeader = p.members.keys().next().value;
+    if (nextLeader) p.leaderId = nextLeader;
+  }
+  broadcastPartyUpdate(p);
+}
+
+function getOrCreateParty(leader: LiveClient, teamMode: TeamMode = 'duo', fill = true): ServerParty {
+  const existingId = partyIdByPlayerId.get(leader.playerId);
+  if (existingId && parties.has(existingId)) {
+    return parties.get(existingId)!;
+  }
+  const partyId = `pty_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const party: ServerParty = {
+    partyId,
+    leaderId: leader.playerId,
+    teamMode,
+    fill,
+    members: new Map([
+      [
+        leader.playerId,
+        {
+          playerId: leader.playerId,
+          callsign: leader.callsign,
+          accountLevel: leader.accountLevel,
+          loadout: leader.loadout,
+          ready: false,
+        },
+      ],
+    ]),
+  };
+  parties.set(partyId, party);
+  partyIdByPlayerId.set(leader.playerId, partyId);
+  return party;
+}
 
 function sendJson(ws: WebSocket, payload: unknown): void {
   if (ws.readyState === WebSocket.OPEN) {
@@ -415,7 +502,7 @@ function createServerRoom(
           }
         }
 
-        let surfaceY = getTerrainHeightAt(f.x, f.z, room.islandSeed, layout.compact);
+        let surfaceY = getTerrainHeightAt(f.x, f.z, room.islandSeed, layout.compact, layout.radius, layout.biome);
         for (const b of layout.buildings) {
           if (Math.abs(f.x - b.x) <= b.width * 0.5 + 0.4 && Math.abs(f.z - b.z) <= b.depth * 0.5 + 0.4) {
             const roofY = b.baseY + b.height + 0.34;
@@ -430,7 +517,11 @@ function createServerRoom(
             surfaceY = Math.max(surfaceY, pieceY);
           }
         }
-        if (f.y <= surfaceY + 0.02 && f.vy <= 0.1) {
+        if (f.y < surfaceY) {
+          f.y = surfaceY;
+          if (f.vy < 0) f.vy = 0;
+          if (f.vy <= 0.1) f.grounded = true;
+        } else if (f.y <= surfaceY + 0.02 && f.vy <= 0.1) {
           f.y = surfaceY;
           f.vy = 0;
           f.grounded = true;
@@ -818,6 +909,7 @@ async function startServer() {
 
       if (msg.type === 'queue:join') {
         if (!cl.playerId) return;
+        if (cl.roomId && !rooms.has(cl.roomId)) cl.roomId = null;
         const mode = msg.mode === 'zero_build' ? 'zero_build' : msg.mode === 'reload' ? 'reload' : 'battle_royale';
         const existingIdx = quickQueue.findIndex((q) => q.playerId === cl.playerId);
         if (existingIdx !== -1) quickQueue.splice(existingIdx, 1);
@@ -825,13 +917,18 @@ async function startServer() {
         const matchIdx = quickQueue.findIndex((q) => {
           if (q.playerId === cl.playerId || q.mode !== mode) return false;
           const other = clientsByPlayerId.get(q.playerId);
-          return Boolean(other && other.basePlayerId !== cl.basePlayerId);
+          return Boolean(other && !other.roomId && other.basePlayerId !== cl.basePlayerId);
         });
         if (matchIdx !== -1) {
           const opponent = quickQueue.splice(matchIdx, 1)[0];
-          createServerRoom([cl.playerId, opponent.playerId], mode);
+          const room = createServerRoom([cl.playerId, opponent.playerId], mode);
+          if (!room) {
+            quickQueue.push({ playerId: cl.playerId, mode });
+            sendJson(ws, { type: 'queue:status', queued: true, mode, queueSize: quickQueue.length });
+          }
         } else {
           quickQueue.push({ playerId: cl.playerId, mode });
+          sendJson(ws, { type: 'queue:status', queued: true, mode, queueSize: quickQueue.length });
         }
         return;
       }
@@ -839,6 +936,7 @@ async function startServer() {
       if (msg.type === 'queue:leave') {
         const idx = quickQueue.findIndex((q) => q.playerId === cl.playerId);
         if (idx !== -1) quickQueue.splice(idx, 1);
+        sendJson(ws, { type: 'queue:status', queued: false, queueSize: quickQueue.length });
         return;
       }
 
@@ -870,6 +968,138 @@ async function startServer() {
           type: 'invite:sent',
           toCallsign: target.callsign,
         });
+        return;
+      }
+
+      if (msg.type === 'party:invite') {
+        if (!cl.playerId) return;
+        const targetId = String(msg.targetPlayerId || '').trim();
+        if (!targetId || targetId === cl.playerId) return;
+        const target =
+          clientsByPlayerId.get(targetId) ??
+          Array.from(clientsByPlayerId.values()).find(
+            (c) => c.basePlayerId === targetId && c.playerId !== cl.playerId,
+          );
+        if (!target || target.playerId === cl.playerId) {
+          sendJson(ws, { type: 'invite:error', message: 'Player is offline or unavailable.' });
+          return;
+        }
+        const rawMode = String(msg.teamMode || 'duo');
+        const teamMode: TeamMode =
+          rawMode === 'solo' || rawMode === 'trio' || rawMode === 'squad' ? rawMode : 'duo';
+        const p = getOrCreateParty(cl, teamMode, msg.fill !== false);
+        broadcastPartyUpdate(p);
+        sendJson(target.ws, {
+          type: 'party:incoming',
+          partyId: p.partyId,
+          fromPlayerId: cl.playerId,
+          fromCallsign: cl.callsign,
+          fromLevel: cl.accountLevel,
+          fromLoadout: cl.loadout,
+          teamMode: p.teamMode,
+        });
+        sendJson(ws, {
+          type: 'invite:sent',
+          toCallsign: target.callsign,
+        });
+        return;
+      }
+
+      if (msg.type === 'party:respond') {
+        if (!cl.playerId) return;
+        const fromId = String(msg.fromPlayerId || '').trim();
+        const accepted = Boolean(msg.accepted);
+        const partyId = String(msg.partyId || '');
+        const leader =
+          clientsByPlayerId.get(fromId) ??
+          Array.from(clientsByPlayerId.values()).find((c) => c.basePlayerId === fromId && c.playerId !== cl.playerId);
+        if (!accepted) {
+          if (leader) {
+            sendJson(leader.ws, { type: 'invite:declined', byCallsign: cl.callsign });
+          }
+          return;
+        }
+        let p = partyId ? parties.get(partyId) : undefined;
+        if (!p && leader) {
+          const existing = partyIdByPlayerId.get(leader.playerId);
+          if (existing) p = parties.get(existing);
+        }
+        if (!p) {
+          sendJson(ws, { type: 'invite:error', message: 'Party is no longer available.' });
+          return;
+        }
+        if (p.members.size >= 4) {
+          sendJson(ws, { type: 'invite:error', message: 'Party is already full (4/4).' });
+          return;
+        }
+        removePlayerFromParty(cl.playerId);
+        if (p.members.size === 1 && p.teamMode === 'solo') p.teamMode = 'duo';
+        else if (p.members.size === 2 && p.teamMode === 'duo') p.teamMode = 'trio';
+        else if (p.members.size >= 3) p.teamMode = 'squad';
+        p.members.set(cl.playerId, {
+          playerId: cl.playerId,
+          callsign: cl.callsign,
+          accountLevel: cl.accountLevel,
+          loadout: cl.loadout,
+          ready: false,
+        });
+        partyIdByPlayerId.set(cl.playerId, p.partyId);
+        broadcastPartyUpdate(p);
+        return;
+      }
+
+      if (msg.type === 'party:leave') {
+        if (cl.playerId) removePlayerFromParty(cl.playerId);
+        return;
+      }
+
+      if (msg.type === 'party:config') {
+        const pid = partyIdByPlayerId.get(cl.playerId);
+        const p = pid ? parties.get(pid) : undefined;
+        if (!p || p.leaderId !== cl.playerId) return;
+        const rawMode = String(msg.teamMode || p.teamMode);
+        if (rawMode === 'solo' || rawMode === 'duo' || rawMode === 'trio' || rawMode === 'squad') {
+          p.teamMode = rawMode;
+        }
+        if (typeof msg.fill === 'boolean') p.fill = msg.fill;
+        broadcastPartyUpdate(p);
+        return;
+      }
+
+      if (msg.type === 'party:ready') {
+        const pid = partyIdByPlayerId.get(cl.playerId);
+        const p = pid ? parties.get(pid) : undefined;
+        if (!p) return;
+        const member = p.members.get(cl.playerId);
+        if (!member) return;
+        member.ready = typeof msg.ready === 'boolean' ? msg.ready : !member.ready;
+        broadcastPartyUpdate(p);
+        const allReady = p.members.size >= 2 && Array.from(p.members.values()).every((m) => m.ready);
+        if (allReady) {
+          const mode = msg.mode === 'zero_build' ? 'zero_build' : msg.mode === 'reload' ? 'reload' : 'battle_royale';
+          const islandSeed = Math.max(1, Number(msg.islandSeed) || 1);
+          const botCount = Math.max(4, Math.min(49, Number(msg.botCount) || 19));
+          const payload = {
+            type: 'party:launch',
+            mode,
+            islandSeed,
+            botCount,
+            teamMode: p.teamMode,
+            fill: p.fill,
+            members: Array.from(p.members.values()).map((m) => ({
+              playerId: m.playerId,
+              callsign: m.callsign,
+              accountLevel: m.accountLevel,
+              loadout: m.loadout,
+            })),
+          };
+          for (const m of p.members.values()) {
+            m.ready = false;
+            const c = clientsByPlayerId.get(m.playerId);
+            if (c) sendJson(c.ws, payload);
+          }
+          broadcastPartyUpdate(p);
+        }
         return;
       }
 
@@ -1033,6 +1263,7 @@ async function startServer() {
               room.layout.compact,
               room.layout.buildings,
               room.builtWalls,
+              { islandRadius: room.layout.radius, biome: room.layout.biome },
             );
             const maxShotDist = obsHit ? obsHit.t * gun.range : gun.range + 1;
 
@@ -1080,7 +1311,7 @@ async function startServer() {
             fighter.grounded = false;
           } else if (fighter.movementItem === 'bunker' && fighter.bunkerCharges > 0) {
             fighter.bunkerCharges -= 1;
-            const by = getTerrainHeightAt(fighter.x, fighter.z, room.islandSeed, room.layout.compact) - 0.15;
+            const by = getTerrainHeightAt(fighter.x, fighter.z, room.islandSeed, room.layout.compact, room.layout.radius, room.layout.biome) - 0.15;
             const r = 3.1;
             room.builtWalls.push(
               { id: `sw_${++room.wallCounter}`, ownerId: fighter.playerId, x: fighter.x, y: by, z: fighter.z - r, width: r * 2, height: 3.3, depth: 0.48, hp: 165, maxHp: 165, kind: 'bunker', shape: 'wall', yaw: 0 },
@@ -1099,7 +1330,7 @@ async function startServer() {
           const distAhead = shape === 'wall' ? 2.4 : 2.9;
           const px = fighter.x + Math.sin(yaw) * distAhead;
           const pz = fighter.z + Math.cos(yaw) * distAhead;
-          const groundY = getTerrainHeightAt(px, pz, room.islandSeed, room.layout.compact);
+          const groundY = getTerrainHeightAt(px, pz, room.islandSeed, room.layout.compact, room.layout.radius, room.layout.biome);
           const baseY = Math.max(groundY - 0.1, fighter.y - 0.08);
           if (shape === 'wall') {
             room.builtWalls.push({
@@ -1220,6 +1451,7 @@ async function startServer() {
       if (cl && cl.playerId) {
         const idx = quickQueue.findIndex((q) => q.playerId === cl.playerId);
         if (idx !== -1) quickQueue.splice(idx, 1);
+        removePlayerFromParty(cl.playerId);
         if (cl.roomId) {
           const room = rooms.get(cl.roomId);
           const rf = room?.fighters.get(cl.playerId);

@@ -10,6 +10,7 @@ import {
   ArenaBuilding,
   ArenaLayout,
   BuildShape,
+  BuiltWallSegment,
   ChatMessage,
   ChestSpawn,
   CombatHeuristics,
@@ -33,14 +34,22 @@ import {
   PlayerProfile,
   RarityTier,
   SkinId,
+  TeamMode,
   TerrainMountain,
   WallSegmentAABB,
 } from './types';
 
-export const OPEN_WORLD_RADIUS = 185;
-export const COMPACT_ISLAND_RADIUS = 104;
-export const LASER_START_RADIUS = 178;
-export const COMPACT_LASER_START_RADIUS = 96;
+export function getTeamSize(teamMode: TeamMode = 'solo'): number {
+  if (teamMode === 'duo') return 2;
+  if (teamMode === 'trio') return 3;
+  if (teamMode === 'squad') return 4;
+  return 1;
+}
+
+export const OPEN_WORLD_RADIUS = 250;
+export const COMPACT_ISLAND_RADIUS = 150;
+export const LASER_START_RADIUS = 240;
+export const COMPACT_LASER_START_RADIUS = 140;
 export const LASER_MIN_RADIUS = 8;
 export const LASER_SHRINK_PER_SEC = 0.52;
 export const COMPACT_LASER_SHRINK_PER_SEC = 0.44;
@@ -408,6 +417,166 @@ export function getBuildMaterialStats(material: MaterialType = 'wood'): {
 
 export const FORTNITE_GRID_SIZE = 4.0;
 export const FORTNITE_WALL_HEIGHT = 3.2;
+export const MAX_BUILD_HEIGHT_ABOVE_GROUND = 76.8; // 24 stories, strictly below raised Storm ceiling
+export const MAX_MATERIAL_PER_TYPE = 500;
+
+export function addCappedMaterial(
+  current: number,
+  delta: number,
+  cap = MAX_MATERIAL_PER_TYPE,
+): { next: number; gained: number; capped: boolean } {
+  const safeCur = Math.max(0, Math.min(cap, Math.floor(current)));
+  const safeDelta = Math.max(0, Math.floor(delta));
+  const next = Math.min(cap, safeCur + safeDelta);
+  return { next, gained: next - safeCur, capped: next >= cap };
+}
+
+export function computeIslandRadiusForPlayerCount(playerCount: number, compact = false): number {
+  const n = Math.max(2, Math.round(playerCount));
+  if (compact) {
+    if (n <= 8) return 130;
+    if (n <= 20) return 180;
+    return Math.min(255, Math.round(180 + (n - 20) * 1.85)); // 50 players -> ~235m spacious Reload island
+  }
+  if (n <= 8) return 190;
+  if (n <= 20) return 265;
+  return Math.min(360, Math.round(265 + (n - 20) * 2.5)); // 50 players -> ~340m wide flat buildable island
+}
+
+export function computeFallDamage(fallMeters: number): number {
+  if (!Number.isFinite(fallMeters) || fallMeters <= 10.0) return 0;
+  if (fallMeters <= 18.0) {
+    // Gentle damage on medium drops (10m-18m -> 2 to 12 HP)
+    return Math.round(2 + ((fallMeters - 10.0) / 8.0) * 10);
+  }
+  // Reduced progressive scaling on tall drops (24m -> ~25 HP, 35m -> ~60 HP, 46m+ -> 100 fatal)
+  const extra = fallMeters - 18.0;
+  return Math.min(100, Math.round(12 + extra * 1.9 + extra * extra * 0.055));
+}
+
+export function getWeaponAdsProfile(gunId: GunId | null | undefined): {
+  fov: number;
+  reticle: 'sniper' | 'rifle' | 'shotgun';
+  spreadMult: number;
+} {
+  if (gunId === 'marksman_rifle' || gunId === 'apex_railgun') {
+    return { fov: 22, reticle: 'sniper', spreadMult: 0.18 };
+  }
+  if (gunId === 'foundry_shotgun' || gunId === 'rust_pistol') {
+    return { fov: gunId === 'foundry_shotgun' ? 56 : 50, reticle: 'shotgun', spreadMult: 0.72 };
+  }
+  // pulse_carbine, viper_smg, compact_smg
+  return { fov: 39, reticle: 'rifle', spreadMult: 0.42 };
+}
+
+export function getBuildGridKey(
+  snap: { x: number; y: number; z: number; yaw: number },
+  shape: BuildShape,
+): string {
+  const levelY = Math.round(snap.y / FORTNITE_WALL_HEIGHT);
+  const cx = Math.round(snap.x / (FORTNITE_GRID_SIZE * 0.5));
+  const cz = Math.round(snap.z / (FORTNITE_GRID_SIZE * 0.5));
+  if (shape === 'wall') {
+    // Wall lives on a canonical edge regardless of facing front vs back (0/PI = NS edge, PI/2 = EW edge)
+    const normYaw = Math.abs(Math.sin(snap.yaw)) > 0.7 ? 'ew' : 'ns';
+    return `wall:${cx}:${levelY}:${cz}:${normYaw}`;
+  }
+  // floor, stairs, cone occupy canonical grid cells so no overlaps/duplicates inside the same box
+  const slotKind = shape === 'floor' ? 'floor' : 'core';
+  return `${slotKind}:${cx}:${levelY}:${cz}`;
+}
+
+export function isBuildPieceSupported(
+  candidate: {
+    x: number;
+    y: number;
+    z: number;
+    width: number;
+    height: number;
+    depth: number;
+    shape?: BuildShape;
+    yaw?: number;
+  },
+  existingWalls: ReadonlyArray<BuiltWallSegment>,
+  groundY: number,
+  buildings: ReadonlyArray<ArenaBuilding> = [],
+): boolean {
+  // Ground contact counts as anchored
+  if (candidate.y <= groundY + 1.25) return true;
+
+  // Roof/wall contact with existing map buildings also anchors builds
+  for (const b of buildings) {
+    const insideX = Math.abs(candidate.x - b.x) <= b.width * 0.5 + FORTNITE_GRID_SIZE * 0.6;
+    const insideZ = Math.abs(candidate.z - b.z) <= b.depth * 0.5 + FORTNITE_GRID_SIZE * 0.6;
+    const touchesY = candidate.y >= b.baseY - 1.0 && candidate.y <= b.baseY + b.height + 1.4;
+    if (insideX && insideZ && touchesY) return true;
+  }
+
+  // Otherwise must be adjacent/connected to an existing built piece
+  const maxHoriz = FORTNITE_GRID_SIZE + 0.9;
+  const maxVert = FORTNITE_WALL_HEIGHT + 0.9;
+  for (const w of existingWalls) {
+    if (w.hp <= 0) continue;
+    const dx = Math.abs(candidate.x - w.x);
+    const dz = Math.abs(candidate.z - w.z);
+    const dy = Math.abs(candidate.y - w.y);
+    if (dx <= maxHoriz && dz <= maxHoriz && dy <= maxVert) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function computeUnsupportedBuiltWallIds(
+  walls: ReadonlyArray<BuiltWallSegment>,
+  getGroundY: (x: number, z: number) => number,
+  buildings: ReadonlyArray<ArenaBuilding> = [],
+): string[] {
+  const active = walls.filter((w) => w.hp > 0);
+  if (active.length === 0) return [];
+  const supported = new Set<string>();
+  const queue: BuiltWallSegment[] = [];
+
+  for (const w of active) {
+    const gy = getGroundY(w.x, w.z);
+    let anchored = w.kind === 'bunker' || w.y <= gy + 1.25;
+    if (!anchored) {
+      for (const b of buildings) {
+        const insideX = Math.abs(w.x - b.x) <= b.width * 0.5 + FORTNITE_GRID_SIZE * 0.6;
+        const insideZ = Math.abs(w.z - b.z) <= b.depth * 0.5 + FORTNITE_GRID_SIZE * 0.6;
+        const touchesY = w.y >= b.baseY - 1.0 && w.y <= b.baseY + b.height + 1.4;
+        if (insideX && insideZ && touchesY) {
+          anchored = true;
+          break;
+        }
+      }
+    }
+    if (anchored) {
+      supported.add(w.id);
+      queue.push(w);
+    }
+  }
+
+  const maxHoriz = FORTNITE_GRID_SIZE + 0.9;
+  const maxVert = FORTNITE_WALL_HEIGHT + 0.9;
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    for (const next of active) {
+      if (supported.has(next.id)) continue;
+      if (
+        Math.abs(next.x - cur.x) <= maxHoriz &&
+        Math.abs(next.z - cur.z) <= maxHoriz &&
+        Math.abs(next.y - cur.y) <= maxVert
+      ) {
+        supported.add(next.id);
+        queue.push(next);
+      }
+    }
+  }
+
+  return active.filter((w) => !supported.has(w.id)).map((w) => w.id);
+}
 
 export function snapToBuildGrid(
   px: number,
@@ -424,44 +593,45 @@ export function snapToBuildGrid(
   width: number;
   height: number;
   depth: number;
+  gridKey: string;
 } {
   const cardinalYaw = Math.round(aimYaw / (Math.PI * 0.5)) * (Math.PI * 0.5);
-  const fwdX = Math.sin(cardinalYaw);
-  const fwdZ = Math.cos(cardinalYaw);
-  const reach = shape === 'wall' ? 3.2 : 3.6;
-  const rawX = px + fwdX * reach;
-  const rawZ = pz + fwdZ * reach;
-  const gridX = Math.round(rawX / FORTNITE_GRID_SIZE) * FORTNITE_GRID_SIZE;
-  const gridZ = Math.round(rawZ / FORTNITE_GRID_SIZE) * FORTNITE_GRID_SIZE;
-  const baseCellY = Math.max(groundY, Math.floor(py / FORTNITE_WALL_HEIGHT) * FORTNITE_WALL_HEIGHT);
+  const fwdX = Math.round(Math.sin(cardinalYaw)) || 0;
+  const fwdZ = Math.round(Math.cos(cardinalYaw)) || 0;
+  // Snap directly to the 4m imaginary box the player is currently standing inside (no forward jump!)
+  const gridX = Math.round(px / FORTNITE_GRID_SIZE) * FORTNITE_GRID_SIZE || 0;
+  const gridZ = Math.round(pz / FORTNITE_GRID_SIZE) * FORTNITE_GRID_SIZE || 0;
+  const baseCellY = Math.max(groundY, Math.floor((py + 0.35) / FORTNITE_WALL_HEIGHT) * FORTNITE_WALL_HEIGHT);
   const snappedY = Math.abs(py - groundY) < 1.2 ? groundY : baseCellY;
 
   if (shape === 'wall') {
-    const edgeX = gridX - fwdX * (FORTNITE_GRID_SIZE * 0.5);
-    const edgeZ = gridZ - fwdZ * (FORTNITE_GRID_SIZE * 0.5);
-    return {
-      x: Math.abs(edgeX - px) + Math.abs(edgeZ - pz) < 1.5 ? gridX + fwdX * (FORTNITE_GRID_SIZE * 0.5) : edgeX,
+    const wallX = gridX + fwdX * (FORTNITE_GRID_SIZE * 0.5) || 0;
+    const wallZ = gridZ + fwdZ * (FORTNITE_GRID_SIZE * 0.5) || 0;
+    const out = {
+      x: wallX,
       y: snappedY,
-      z: Math.abs(edgeX - px) + Math.abs(edgeZ - pz) < 1.5 ? gridZ + fwdZ * (FORTNITE_GRID_SIZE * 0.5) : edgeZ,
+      z: wallZ,
       yaw: cardinalYaw,
       width: FORTNITE_GRID_SIZE,
       height: FORTNITE_WALL_HEIGHT,
       depth: 0.42,
     };
+    return { ...out, gridKey: getBuildGridKey(out, shape) };
   }
   if (shape === 'floor') {
-    return {
+    const out = {
       x: gridX,
-      y: Math.max(groundY + 0.04, py),
+      y: Math.max(groundY + 0.04, snappedY),
       z: gridZ,
       yaw: cardinalYaw,
       width: FORTNITE_GRID_SIZE,
       height: 0.28,
       depth: FORTNITE_GRID_SIZE,
     };
+    return { ...out, gridKey: getBuildGridKey(out, shape) };
   }
   if (shape === 'cone') {
-    return {
+    const out = {
       x: gridX,
       y: snappedY,
       z: gridZ,
@@ -470,8 +640,9 @@ export function snapToBuildGrid(
       height: 2.3,
       depth: FORTNITE_GRID_SIZE,
     };
+    return { ...out, gridKey: getBuildGridKey(out, shape) };
   }
-  return {
+  const out = {
     x: gridX,
     y: snappedY,
     z: gridZ,
@@ -480,6 +651,7 @@ export function snapToBuildGrid(
     height: FORTNITE_WALL_HEIGHT,
     depth: FORTNITE_GRID_SIZE,
   };
+  return { ...out, gridKey: getBuildGridKey(out, shape) };
 }
 
 export function computeBattleBusPose(
@@ -615,6 +787,24 @@ const FULL_BUILDING_ANCHORS: BuildingAnchor[] = [
   { id: 'bldg_center_ruin', name: 'Tilted Clock Tower', x: 0, z: 0, w: 24, d: 20, h: 7.4, floors: 3, roofColor: '#1E3A8A', wallColor: '#CBD5E1', doorAxis: 'ns', accent: '#60A5FA' },
   { id: 'bldg_far_station', name: 'Salty Brick Manor', x: -120, z: 4, w: 19, d: 17, h: 5.8, floors: 2, roofColor: '#991B1B', wallColor: '#FCA5A5', doorAxis: 'ew', accent: '#A855F7' },
   { id: 'bldg_east_station', name: 'Greasy Grove Diner', x: 120, z: -4, w: 19, d: 17, h: 5.8, floors: 1, roofColor: '#059669', wallColor: '#ECFDF5', doorAxis: 'ew', accent: '#F59E0B' },
+  { id: 'bldg_tilted_west', name: 'Tilted Apartments', x: -40, z: -10, w: 18, d: 16, h: 6.4, floors: 2, roofColor: '#334155', wallColor: '#E2E8F0', doorAxis: 'ew', accent: '#38BDF8' },
+  { id: 'bldg_tilted_east', name: 'Tilted Pawn Shop', x: 40, z: 12, w: 18, d: 16, h: 6.2, floors: 2, roofColor: '#0F766E', wallColor: '#F1F5F9', doorAxis: 'ew', accent: '#FACC15' },
+  { id: 'bldg_north_west', name: 'Pleasant Corner Home', x: -66, z: -124, w: 19, d: 17, h: 6.0, floors: 2, roofColor: '#1D4ED8', wallColor: '#F8FAFC', doorAxis: 'ns', accent: '#4ADE80' },
+  { id: 'bldg_north_east', name: 'Anarchy Farm Barn', x: 66, z: -124, w: 20, d: 17, h: 5.8, floors: 1, roofColor: '#B91C1C', wallColor: '#FEF3C7', doorAxis: 'ns', accent: '#F97316' },
+  { id: 'bldg_south_west', name: 'Fatal Fields Mill', x: -66, z: 126, w: 19, d: 17, h: 5.8, floors: 1, roofColor: '#CA8A04', wallColor: '#FEF9C3', doorAxis: 'ns', accent: '#84CC16' },
+  { id: 'bldg_south_east', name: 'Paradise Hotel', x: 66, z: 126, w: 20, d: 17, h: 6.8, floors: 2, roofColor: '#0369A1', wallColor: '#E0F2FE', doorAxis: 'ns', accent: '#F472B6' },
+  { id: 'bldg_outer_nw', name: 'Haunted Chapel', x: -132, z: -88, w: 19, d: 17, h: 6.6, floors: 2, roofColor: '#4C1D95', wallColor: '#DDD6FE', doorAxis: 'ew', accent: '#A78BFA' },
+  { id: 'bldg_outer_ne', name: 'Lonely Lodge Cabin', x: 134, z: -84, w: 19, d: 17, h: 5.8, floors: 1, roofColor: '#92400E', wallColor: '#FDE68A', doorAxis: 'ew', accent: '#34D399' },
+  { id: 'bldg_outer_sw', name: 'Shifty Mine Shed', x: -132, z: 92, w: 19, d: 17, h: 5.6, floors: 1, roofColor: '#475569', wallColor: '#CBD5E1', doorAxis: 'ew', accent: '#FBBF24' },
+  { id: 'bldg_outer_se', name: 'Moisty Warehouse', x: 134, z: 88, w: 19, d: 17, h: 6.2, floors: 2, roofColor: '#047857', wallColor: '#D1FAE5', doorAxis: 'ew', accent: '#22D3EE' },
+  { id: 'bldg_mid_nw_villa', name: 'Snobby Shores Villa', x: -140, z: -38, w: 18, d: 16, h: 6.0, floors: 2, roofColor: '#0284C7', wallColor: '#F8FAFC', doorAxis: 'ew', accent: '#38BDF8' },
+  { id: 'bldg_mid_ne_villa', name: 'Wailing Ranger House', x: 140, z: -40, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#15803D', wallColor: '#ECFDF5', doorAxis: 'ew', accent: '#86EFAC' },
+  { id: 'bldg_mid_sw_shop', name: 'Flush Factory Annex', x: -142, z: 44, w: 19, d: 16, h: 6.2, floors: 2, roofColor: '#1D4ED8', wallColor: '#E2E8F0', doorAxis: 'ew', accent: '#60A5FA' },
+  { id: 'bldg_mid_se_shop', name: 'Lucky Pagoda Hall', x: 142, z: 42, w: 18, d: 16, h: 6.4, floors: 2, roofColor: '#DC2626', wallColor: '#FFF7ED', doorAxis: 'ew', accent: '#FACC15' },
+  { id: 'bldg_north_cap', name: 'Junk Junction Depot', x: 0, z: -152, w: 20, d: 17, h: 6.0, floors: 2, roofColor: '#334155', wallColor: '#E2E8F0', doorAxis: 'ns', accent: '#F59E0B' },
+  { id: 'bldg_south_cap', name: 'Misty Meadows Inn', x: 0, z: 150, w: 20, d: 17, h: 6.4, floors: 2, roofColor: '#0F766E', wallColor: '#F1F5F9', doorAxis: 'ns', accent: '#4ADE80' },
+  { id: 'bldg_inner_n', name: 'Tilted Garage West', x: -40, z: -50, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#475569', wallColor: '#E2E8F0', doorAxis: 'ns', accent: '#38BDF8' },
+  { id: 'bldg_inner_s', name: 'Tilted Cinema East', x: 40, z: 54, w: 18, d: 16, h: 6.2, floors: 2, roofColor: '#7C3AED', wallColor: '#F5F3FF', doorAxis: 'ns', accent: '#C084FC' },
 ];
 
 const COMPACT_BUILDING_ANCHORS: BuildingAnchor[] = [
@@ -623,6 +813,16 @@ const COMPACT_BUILDING_ANCHORS: BuildingAnchor[] = [
   { id: 'compact_south_hall', name: 'Retail South Store', x: 34, z: 44, w: 18, d: 16, h: 5.6, floors: 1, roofColor: '#DC2626', wallColor: '#FEF3C7', doorAxis: 'ew', accent: '#10B981' },
   { id: 'compact_west_depot', name: 'Salty West Barn', x: -46, z: 36, w: 18, d: 16, h: 5.6, floors: 1, roofColor: '#EA580C', wallColor: '#E2E8F0', doorAxis: 'ns', accent: '#F97316' },
   { id: 'compact_east_depot', name: 'Loot East Boathouse', x: 46, z: -36, w: 18, d: 16, h: 5.6, floors: 1, roofColor: '#7C3AED', wallColor: '#F1F5F9', doorAxis: 'ns', accent: '#A855F7' },
+  { id: 'compact_north_gate', name: 'Pleasant Clockhouse', x: 0, z: -82, w: 19, d: 16, h: 6.2, floors: 2, roofColor: '#2563EB', wallColor: '#F8FAFC', doorAxis: 'ns', accent: '#FACC15' },
+  { id: 'compact_south_gate', name: 'Dusty Supply Barn', x: 0, z: 82, w: 19, d: 16, h: 5.8, floors: 1, roofColor: '#B45309', wallColor: '#FEF3C7', doorAxis: 'ns', accent: '#38BDF8' },
+  { id: 'compact_west_gate', name: 'Salty Roadside Diner', x: -86, z: 0, w: 18, d: 16, h: 5.6, floors: 1, roofColor: '#059669', wallColor: '#ECFDF5', doorAxis: 'ew', accent: '#F97316' },
+  { id: 'compact_east_gate', name: 'Retail Arcade Shop', x: 86, z: 0, w: 18, d: 16, h: 6.0, floors: 2, roofColor: '#BE123C', wallColor: '#FFE4E6', doorAxis: 'ew', accent: '#4ADE80' },
+  { id: 'compact_far_nw', name: 'Tomato Town House', x: -80, z: -82, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#DC2626', wallColor: '#FFFBEB', doorAxis: 'ns', accent: '#22C55E' },
+  { id: 'compact_far_ne', name: 'Lazy Links Lodge', x: 80, z: -80, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#0284C7', wallColor: '#F0F9FF', doorAxis: 'ns', accent: '#38BDF8' },
+  { id: 'compact_far_sw', name: 'Greasy Corner Cafe', x: -80, z: 80, w: 18, d: 16, h: 5.6, floors: 1, roofColor: '#CA8A04', wallColor: '#FEF9C3', doorAxis: 'ns', accent: '#F97316' },
+  { id: 'compact_far_se', name: 'Paradise Beach Shack', x: 80, z: 80, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#0D9488', wallColor: '#CCFBF1', doorAxis: 'ns', accent: '#2DD4BF' },
+  { id: 'compact_mid_nw', name: 'Haunted Manor Cabin', x: -46, z: -4, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#4C1D95', wallColor: '#EDE9FE', doorAxis: 'ew', accent: '#A78BFA' },
+  { id: 'compact_mid_ne', name: 'Salty Brick Shop', x: 46, z: 4, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#B91C1C', wallColor: '#FEE2E2', doorAxis: 'ew', accent: '#FACC15' },
 ];
 
 const DESERT_BUILDING_ANCHORS: BuildingAnchor[] = [
@@ -635,6 +835,24 @@ const DESERT_BUILDING_ANCHORS: BuildingAnchor[] = [
   { id: 'bldg_center_ruin', name: 'Mesa Fortress', x: 0, z: 0, w: 24, d: 20, h: 7.8, floors: 3, roofColor: '#B91C1C', wallColor: '#FDBA74', doorAxis: 'ns', accent: '#FACC15' },
   { id: 'bldg_far_station', name: 'Cactus Ridge', x: -120, z: 4, w: 19, d: 17, h: 5.8, floors: 2, roofColor: '#15803D', wallColor: '#FEF3C7', doorAxis: 'ew', accent: '#4ADE80' },
   { id: 'bldg_east_station', name: 'Red Rock Manor', x: 120, z: -4, w: 19, d: 17, h: 6.0, floors: 1, roofColor: '#9F1239', wallColor: '#FED7AA', doorAxis: 'ew', accent: '#FB7185' },
+  { id: 'bldg_tilted_west', name: 'Dune Barracks', x: -40, z: -10, w: 18, d: 16, h: 6.2, floors: 2, roofColor: '#92400E', wallColor: '#FDE68A', doorAxis: 'ew', accent: '#FBBF24' },
+  { id: 'bldg_tilted_east', name: 'Bazaar Trading Post', x: 40, z: 12, w: 18, d: 16, h: 6.0, floors: 2, roofColor: '#0F766E', wallColor: '#FEF3C7', doorAxis: 'ew', accent: '#2DD4BF' },
+  { id: 'bldg_north_west', name: 'Scorpion Watchtower', x: -66, z: -124, w: 19, d: 17, h: 6.6, floors: 2, roofColor: '#991B1B', wallColor: '#FDBA74', doorAxis: 'ns', accent: '#F59E0B' },
+  { id: 'bldg_north_east', name: 'Solar Relay Station', x: 66, z: -124, w: 20, d: 17, h: 5.8, floors: 1, roofColor: '#0369A1', wallColor: '#FEF9C3', doorAxis: 'ns', accent: '#38BDF8' },
+  { id: 'bldg_south_west', name: 'Dusty Trading Depot', x: -66, z: 126, w: 19, d: 17, h: 5.8, floors: 1, roofColor: '#A16207', wallColor: '#FCD34D', doorAxis: 'ns', accent: '#FB923C' },
+  { id: 'bldg_south_east', name: 'Sunset Cantina', x: 66, z: 126, w: 20, d: 17, h: 6.6, floors: 2, roofColor: '#BE123C', wallColor: '#FED7AA', doorAxis: 'ns', accent: '#FACC15' },
+  { id: 'bldg_outer_nw', name: 'Bandit Hideout', x: -132, z: -88, w: 19, d: 17, h: 6.4, floors: 2, roofColor: '#78350F', wallColor: '#FDBA74', doorAxis: 'ew', accent: '#F97316' },
+  { id: 'bldg_outer_ne', name: 'Canyon Motel', x: 134, z: -84, w: 19, d: 17, h: 5.8, floors: 1, roofColor: '#B45309', wallColor: '#FEF3C7', doorAxis: 'ew', accent: '#F472B6' },
+  { id: 'bldg_outer_sw', name: 'Badlands Garage', x: -132, z: 92, w: 19, d: 17, h: 5.8, floors: 1, roofColor: '#451A03', wallColor: '#FDE68A', doorAxis: 'ew', accent: '#34D399' },
+  { id: 'bldg_outer_se', name: 'Sandstorm Hangar', x: 134, z: 88, w: 19, d: 17, h: 6.4, floors: 2, roofColor: '#0E7490', wallColor: '#FED7AA', doorAxis: 'ew', accent: '#22D3EE' },
+  { id: 'bldg_mid_nw_villa', name: 'Adobe Courtyard', x: -140, z: -38, w: 18, d: 16, h: 6.0, floors: 2, roofColor: '#9A3412', wallColor: '#FED7AA', doorAxis: 'ew', accent: '#FBBF24' },
+  { id: 'bldg_mid_ne_villa', name: 'Dune Caravan Inn', x: 140, z: -40, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#CA8A04', wallColor: '#FEF3C7', doorAxis: 'ew', accent: '#F59E0B' },
+  { id: 'bldg_mid_sw_shop', name: 'Oasis Fuel Station', x: -142, z: 44, w: 19, d: 16, h: 6.0, floors: 2, roofColor: '#0F766E', wallColor: '#CCFBF1', doorAxis: 'ew', accent: '#2DD4BF' },
+  { id: 'bldg_mid_se_shop', name: 'Sun Temple Annex', x: 142, z: 42, w: 18, d: 16, h: 6.4, floors: 2, roofColor: '#B45309', wallColor: '#FDE68A', doorAxis: 'ew', accent: '#FB923C' },
+  { id: 'bldg_north_cap', name: 'Coyote Outpost North', x: 0, z: -152, w: 20, d: 17, h: 6.2, floors: 2, roofColor: '#7C2D12', wallColor: '#FDBA74', doorAxis: 'ns', accent: '#FACC15' },
+  { id: 'bldg_south_cap', name: 'Nomad Rest Stop', x: 0, z: 150, w: 20, d: 17, h: 6.2, floors: 2, roofColor: '#0E7490', wallColor: '#FEF9C3', doorAxis: 'ns', accent: '#38BDF8' },
+  { id: 'bldg_inner_n', name: 'Red Mesa Armory', x: -40, z: -50, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#991B1B', wallColor: '#FED7AA', doorAxis: 'ns', accent: '#F59E0B' },
+  { id: 'bldg_inner_s', name: 'Arroyo Bunkhouse', x: 40, z: 54, w: 18, d: 16, h: 6.0, floors: 2, roofColor: '#B45309', wallColor: '#FDE68A', doorAxis: 'ns', accent: '#2DD4BF' },
 ];
 
 const NEON_BUILDING_ANCHORS: BuildingAnchor[] = [
@@ -643,6 +861,16 @@ const NEON_BUILDING_ANCHORS: BuildingAnchor[] = [
   { id: 'compact_south_hall', name: 'Volt Plaza', x: 34, z: 44, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#4338CA', wallColor: '#0F172A', doorAxis: 'ew', accent: '#38BDF8' },
   { id: 'compact_west_depot', name: 'Cyber Docks', x: -46, z: 36, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#BE185D', wallColor: '#172554', doorAxis: 'ns', accent: '#F472B6' },
   { id: 'compact_east_depot', name: 'Synth Tower', x: 46, z: -36, w: 18, d: 16, h: 6.2, floors: 1, roofColor: '#0F766E', wallColor: '#1E1B4B', doorAxis: 'ns', accent: '#2DD4BF' },
+  { id: 'compact_north_gate', name: 'Hyperion Spire', x: 0, z: -82, w: 19, d: 16, h: 6.4, floors: 2, roofColor: '#1D4ED8', wallColor: '#0F172A', doorAxis: 'ns', accent: '#22D3EE' },
+  { id: 'compact_south_gate', name: 'Pulse Power Hub', x: 0, z: 82, w: 19, d: 16, h: 5.8, floors: 1, roofColor: '#7E22CE', wallColor: '#1E1B4B', doorAxis: 'ns', accent: '#E879F9' },
+  { id: 'compact_west_gate', name: 'Data Vault West', x: -86, z: 0, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#0E7490', wallColor: '#172554', doorAxis: 'ew', accent: '#38BDF8' },
+  { id: 'compact_east_gate', name: 'Holo Arena East', x: 86, z: 0, w: 18, d: 16, h: 6.2, floors: 2, roofColor: '#9D174D', wallColor: '#1E293B', doorAxis: 'ew', accent: '#F472B6' },
+  { id: 'compact_far_nw', name: 'Laser Loft Club', x: -80, z: -82, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#4338CA', wallColor: '#0F172A', doorAxis: 'ns', accent: '#2DD4BF' },
+  { id: 'compact_far_ne', name: 'Neon Drift Bay', x: 80, z: -80, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#0E7490', wallColor: '#1E1B4B', doorAxis: 'ns', accent: '#38BDF8' },
+  { id: 'compact_far_sw', name: 'Prism Byte Lab', x: -80, z: 80, w: 18, d: 16, h: 5.6, floors: 1, roofColor: '#701A75', wallColor: '#0F172A', doorAxis: 'ns', accent: '#E879F9' },
+  { id: 'compact_far_se', name: 'Circuit Night Market', x: 80, z: 80, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#0F766E', wallColor: '#172554', doorAxis: 'ns', accent: '#2DD4BF' },
+  { id: 'compact_mid_nw', name: 'Optic Relay West', x: -46, z: -4, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#1E3A8A', wallColor: '#0F172A', doorAxis: 'ew', accent: '#60A5FA' },
+  { id: 'compact_mid_ne', name: 'Vapor Diner East', x: 46, z: 4, w: 18, d: 16, h: 5.8, floors: 1, roofColor: '#9D174D', wallColor: '#1E1B4B', doorAxis: 'ew', accent: '#F472B6' },
 ];
 
 function getBuildingAnchors(compact: boolean, biome: MapBiome = compact ? 'neon' : 'emerald'): BuildingAnchor[] {
@@ -654,33 +882,38 @@ function getBuildingAnchors(compact: boolean, biome: MapBiome = compact ? 'neon'
 
 export function getTerrainMountains(islandSeed: number, compact = false): TerrainMountain[] {
   const phase = (islandSeed % 6) * 0.25;
+  // Gentle low scenic perimeter knolls — leaves vast open flat buildable land across the island interior!
   if (compact) {
     return [
-      { id: 'mt_c_nw', x: -25 + Math.sin(phase) * 3, z: 24, radius: 19, height: 11.5 },
-      { id: 'mt_c_ne', x: 25, z: -24 + Math.cos(phase) * 3, radius: 20, height: 12.2 },
-      { id: 'mt_c_w', x: -58, z: -4, radius: 18, height: 11.8 },
-      { id: 'mt_c_e', x: 58, z: 4, radius: 18, height: 11.8 },
+      { id: 'mt_c_nw', x: -102 + Math.sin(phase) * 4, z: -96, radius: 28, height: 3.6 },
+      { id: 'mt_c_ne', x: 102, z: -98 + Math.cos(phase) * 4, radius: 28, height: 4.0 },
+      { id: 'mt_c_sw', x: -100, z: 98, radius: 26, height: 3.4 },
+      { id: 'mt_c_se', x: 104, z: 94, radius: 28, height: 3.8 },
     ];
   }
   return [
-    { id: 'mt_nw', x: -46 + Math.sin(phase) * 5, z: -30, radius: 27, height: 15.5 },
-    { id: 'mt_ne', x: 44, z: -34 + Math.cos(phase) * 5, radius: 28, height: 17.0 },
-    { id: 'mt_sw', x: -42, z: 34, radius: 26, height: 14.5 },
-    { id: 'mt_se', x: 46, z: 30, radius: 27, height: 16.2 },
-    { id: 'mt_far_nw', x: -116, z: -108, radius: 36, height: 22.0 },
-    { id: 'mt_far_ne', x: 112, z: -112, radius: 38, height: 24.0 },
-    { id: 'mt_far_sw', x: -110, z: 114, radius: 35, height: 21.0 },
-    { id: 'mt_far_se', x: 114, z: 108, radius: 37, height: 23.0 },
+    { id: 'mt_far_nw', x: -178 + Math.sin(phase) * 6, z: -168, radius: 42, height: 5.2 },
+    { id: 'mt_far_ne', x: 176, z: -170 + Math.cos(phase) * 6, radius: 44, height: 5.6 },
+    { id: 'mt_far_sw', x: -174, z: 172, radius: 40, height: 4.8 },
+    { id: 'mt_far_se', x: 178, z: 168, radius: 42, height: 5.4 },
   ];
 }
 
-function sampleRawTerrainHeight(x: number, z: number, islandSeed: number, compact = false): number {
+function sampleRawTerrainHeight(
+  x: number,
+  z: number,
+  islandSeed: number,
+  compact = false,
+  islandRadius?: number,
+): number {
   const seed = (islandSeed % 7) * 0.4;
+  // Very gentle open plains undulation so builds snap cleanly and fighting across open land feels great
   let h =
-    Math.sin(x * 0.028 + seed) * 1.55 +
-    Math.cos(z * 0.031 - seed) * 1.45 +
-    Math.sin((x + z) * 0.017) * 1.85 +
-    Math.cos((x - z) * 0.045) * 0.55;
+    Math.sin(x * 0.018 + seed) * 0.34 +
+    Math.cos(z * 0.02 - seed) * 0.3 +
+    Math.sin((x + z) * 0.011) * 0.28 +
+    Math.cos((x - z) * 0.024) * 0.12 +
+    0.75;
 
   const mts = getTerrainMountains(islandSeed, compact);
   for (const mt of mts) {
@@ -690,35 +923,41 @@ function sampleRawTerrainHeight(x: number, z: number, islandSeed: number, compac
     const r2 = mt.radius * mt.radius;
     if (d2 < r2) {
       const t = 1 - d2 / r2;
-      const ridge = 1 + 0.12 * Math.sin(dx * 0.14) * Math.cos(dz * 0.14);
-      h += mt.height * t * t * ridge;
+      h += mt.height * t * t;
     }
   }
 
-  const worldRadius = compact ? COMPACT_ISLAND_RADIUS : OPEN_WORLD_RADIUS;
-  const rimStart = worldRadius - 15;
+  const worldRadius = islandRadius ?? (compact ? COMPACT_ISLAND_RADIUS : OPEN_WORLD_RADIUS);
+  const rimStart = worldRadius - 10;
   const radial = Math.hypot(x, z);
   if (radial > rimStart) {
-    const rimT = Math.min(1.5, (radial - rimStart) / 34);
-    const crag = 1 + 0.18 * Math.sin(Math.atan2(z, x) * 11 + seed);
-    h += rimT * rimT * 24 * crag;
+    const rimT = Math.min(1.25, (radial - rimStart) / 36);
+    const crag = 1 + 0.08 * Math.sin(Math.atan2(z, x) * 9 + seed);
+    h += rimT * rimT * 8.5 * crag;
   }
 
-  return Math.max(0, h);
+  return Math.max(0.2, h);
 }
 
-export function getTerrainHeightAt(x: number, z: number, islandSeed = 1, compact = false): number {
-  let h = sampleRawTerrainHeight(x, z, islandSeed, compact);
-  const anchors = getBuildingAnchors(compact);
+export function getTerrainHeightAt(
+  x: number,
+  z: number,
+  islandSeed = 1,
+  compact = false,
+  islandRadius?: number,
+  biome?: MapBiome,
+): number {
+  let h = sampleRawTerrainHeight(x, z, islandSeed, compact, islandRadius);
+  const anchors = getBuildingAnchors(compact, biome);
   for (const b of anchors) {
-    const padHalfW = b.w * 0.5 + 3.8;
-    const padHalfD = b.d * 0.5 + 3.8;
+    const padHalfW = b.w * 0.5 + 4.5;
+    const padHalfD = b.d * 0.5 + 4.5;
     const dx = Math.abs(x - b.x);
     const dz = Math.abs(z - b.z);
-    if (dx < padHalfW + 6 && dz < padHalfD + 6) {
-      const baseH = sampleRawTerrainHeight(b.x, b.z, islandSeed, compact);
-      const ex = Math.max(0, dx - padHalfW) / 6;
-      const ez = Math.max(0, dz - padHalfD) / 6;
+    if (dx < padHalfW + 8 && dz < padHalfD + 8) {
+      const baseH = sampleRawTerrainHeight(b.x, b.z, islandSeed, compact, islandRadius);
+      const ex = Math.max(0, dx - padHalfW) / 8;
+      const ez = Math.max(0, dz - padHalfD) / 8;
       const distT = Math.min(1, Math.hypot(ex, ez));
       const blend = distT * distT * (3 - 2 * distT);
       h = baseH * (1 - blend) + h * blend;
@@ -784,19 +1023,25 @@ function buildBuildingWalls(b: BuildingAnchor, baseY: number): WallSegmentAABB[]
 
 export function generateArenaLayout(
   islandSeed = 1,
-  options?: { compact?: boolean; training?: boolean; biome?: MapBiome },
+  options?: { compact?: boolean; training?: boolean; biome?: MapBiome; playerCount?: number; radiusOverride?: number },
 ): ArenaLayout {
   const compact = Boolean(options?.compact);
   const training = Boolean(options?.training);
   const biome: MapBiome = options?.biome ?? (compact ? 'neon' : 'emerald');
-  const worldRadius = compact ? COMPACT_ISLAND_RADIUS : OPEN_WORLD_RADIUS;
-  const laserStart = compact ? COMPACT_LASER_START_RADIUS : LASER_START_RADIUS;
+  const worldRadius =
+    options?.radiusOverride ??
+    (options?.playerCount !== undefined
+      ? computeIslandRadiusForPlayerCount(options.playerCount, compact)
+      : compact
+        ? COMPACT_ISLAND_RADIUS
+        : OPEN_WORLD_RADIUS);
+  const laserStart = Math.max(compact ? COMPACT_LASER_START_RADIUS : LASER_START_RADIUS, worldRadius - 10);
   const laserShrink = compact ? COMPACT_LASER_SHRINK_PER_SEC : LASER_SHRINK_PER_SEC;
 
   const mountains = getTerrainMountains(islandSeed, compact);
   const anchors = getBuildingAnchors(compact, biome);
   const buildings: ArenaBuilding[] = anchors.map((b) => {
-    const baseY = getTerrainHeightAt(b.x, b.z, islandSeed, compact);
+    const baseY = getTerrainHeightAt(b.x, b.z, islandSeed, compact, worldRadius, biome);
     const doorways = buildBuildingDoorways(b);
     return {
       id: b.id,
@@ -823,6 +1068,7 @@ export function generateArenaLayout(
   const gunCycle: GunId[] = [
     'rust_pistol',
     'viper_smg',
+    'compact_smg',
     'foundry_shotgun',
     'pulse_carbine',
     'marksman_rifle',
@@ -941,9 +1187,11 @@ export function generateArenaLayout(
       'build_pack',
       'bandage',
     ];
-    for (let i = 0; i < 28; i++) {
+    const extraCount = worldRadius > 200 ? 48 : 28;
+    const maxLootDist = Math.max(116, worldRadius - 42);
+    for (let i = 0; i < extraCount; i++) {
       const angle = i * 2.399963 + islandSeed * 0.37;
-      const dist = 36 + ((i * 23) % 116);
+      const dist = 36 + ((i * 29) % Math.max(40, maxLootDist - 36));
       const lx = Math.round(Math.cos(angle) * dist);
       const lz = Math.round(Math.sin(angle) * dist);
       const hitsBuilding = buildings.some(
@@ -980,7 +1228,7 @@ export function generateArenaLayout(
       rarity: fc.rarity ?? 'common',
       amount: fc.amount,
       x: fc.x,
-      y: getTerrainHeightAt(fc.x, fc.z, islandSeed, compact) + 0.12,
+      y: getTerrainHeightAt(fc.x, fc.z, islandSeed, compact, worldRadius, biome) + 0.12,
       z: fc.z,
     });
   });
@@ -1002,16 +1250,16 @@ export function generateArenaLayout(
     chests.push({
       id: `chest_poi_${idx}`,
       x: pc.x,
-      y: getTerrainHeightAt(pc.x, pc.z, islandSeed, compact) + 0.1,
+      y: getTerrainHeightAt(pc.x, pc.z, islandSeed, compact, worldRadius, biome) + 0.1,
       z: pc.z,
       rare: pc.rare,
     });
   });
 
-  const nodeRing = compact ? 16 : 32;
+  const nodeRing = compact ? 24 : 44;
   for (let i = 0; i < nodeRing; i++) {
     const angle = (i / nodeRing) * Math.PI * 2 + 0.27;
-    const dist = (compact ? 24 : 38) + ((i * 29) % (compact ? 58 : 118));
+    const dist = (compact ? 26 : 42) + ((i * 37) % Math.max(40, worldRadius - 56));
     const nx = Math.round(Math.cos(angle) * dist);
     const nz = Math.round(Math.sin(angle) * dist);
     const hitsBuilding = buildings.some(
@@ -1025,7 +1273,7 @@ export function generateArenaLayout(
       kind,
       material,
       x: nx,
-      y: getTerrainHeightAt(nx, nz, islandSeed, compact),
+      y: getTerrainHeightAt(nx, nz, islandSeed, compact, worldRadius, biome),
       z: nz,
       hp: kind === 'tree' ? 120 : kind === 'rock' ? 150 : 180,
       maxHp: kind === 'tree' ? 120 : kind === 'rock' ? 150 : 180,
@@ -1039,7 +1287,7 @@ export function generateArenaLayout(
       kind: 'tree',
       material: 'wood',
       x: -58,
-      y: getTerrainHeightAt(-58, -42, islandSeed, compact),
+      y: getTerrainHeightAt(-58, -42, islandSeed, compact, worldRadius, biome),
       z: -42,
       hp: 120,
       maxHp: 120,
@@ -1047,33 +1295,55 @@ export function generateArenaLayout(
     });
   }
 
+  const spawnSpread = Math.max(98, worldRadius - 42);
   const rawSpawns = compact
     ? [
         { x: -62, z: -58 },
         { x: 62, z: 58 },
         { x: -62, z: 58 },
         { x: 62, z: -58 },
+        ...Array.from({ length: 16 }, (_, i) => {
+          const angle = i * 2.399963 + 0.3;
+          const dist = 30 + ((i * 17) % Math.max(30, worldRadius - 52));
+          let sx = Math.round(Math.cos(angle) * dist);
+          let sz = Math.round(Math.sin(angle) * dist);
+          const hit = buildings.find(
+            (b) => Math.abs(sx - b.x) < b.width * 0.5 + 3 && Math.abs(sz - b.z) < b.depth * 0.5 + 3,
+          );
+          if (hit) {
+            sx += sx >= hit.x ? hit.width * 0.6 : -hit.width * 0.6;
+            sz += sz >= hit.z ? hit.depth * 0.6 : -hit.depth * 0.6;
+          }
+          return { x: sx, z: sz };
+        }),
       ]
     : [
-        { x: -126, z: -78 },
-        { x: 126, z: 78 },
-        { x: -122, z: 84 },
-        { x: 122, z: -84 },
-        { x: -24, z: -142 },
-        { x: 24, z: 142 },
+        { x: -Math.round(spawnSpread * 0.72), z: -Math.round(spawnSpread * 0.45) },
+        { x: Math.round(spawnSpread * 0.72), z: Math.round(spawnSpread * 0.45) },
+        { x: -Math.round(spawnSpread * 0.68), z: Math.round(spawnSpread * 0.5) },
+        { x: Math.round(spawnSpread * 0.68), z: -Math.round(spawnSpread * 0.5) },
+        { x: -24, z: -Math.round(spawnSpread * 0.85) },
+        { x: 24, z: Math.round(spawnSpread * 0.85) },
         ...Array.from({ length: 44 }, (_, i) => {
-          const angle = i * 2.399963 + 0.5;
-          const dist = 54 + ((i * 19) % 98);
-          return {
-            x: Math.round(Math.cos(angle) * dist),
-            z: Math.round(Math.sin(angle) * dist),
-          };
+          const angle = i * 2.399963 + 0.5 + islandSeed * 0.17;
+          const dist = 48 + ((i * 31) % Math.max(60, spawnSpread - 48));
+          let sx = Math.round(Math.cos(angle) * dist);
+          let sz = Math.round(Math.sin(angle) * dist);
+          // Push clear of building interiors so bots don't spawn stuck inside walls
+          const hit = buildings.find(
+            (b) => Math.abs(sx - b.x) < b.width * 0.5 + 3 && Math.abs(sz - b.z) < b.depth * 0.5 + 3,
+          );
+          if (hit) {
+            sx += sx >= hit.x ? hit.width * 0.6 : -hit.width * 0.6;
+            sz += sz >= hit.z ? hit.depth * 0.6 : -hit.depth * 0.6;
+          }
+          return { x: sx, z: sz };
         }),
       ];
 
   const spawnPoints = rawSpawns.map((s) => ({
     x: s.x,
-    y: getTerrainHeightAt(s.x, s.z, islandSeed, compact),
+    y: getTerrainHeightAt(s.x, s.z, islandSeed, compact, worldRadius, biome),
     z: s.z,
     yaw: Math.atan2(-s.x, -s.z),
   }));
@@ -1269,8 +1539,11 @@ export function computeAiSteerPoint(
         const alignedWithDoor =
           ((door.side === 'north' || door.side === 'south') && Math.abs(fx - door.x) < 1.8 && distDoor < 6.0) ||
           ((door.side === 'east' || door.side === 'west') && Math.abs(fz - door.z) < 1.8 && distDoor < 6.0);
-        if (alignedWithDoor || distApproach < 2.1) {
-          return { x: door.x, z: door.z };
+        if (alignedWithDoor || distApproach < 2.2) {
+          // Once standing at the threshold, aim slightly inside the room so the bot steps cleanly through
+          const inX = door.x + (b.x - door.x) * 0.25;
+          const inZ = door.z + (b.z - door.z) * 0.25;
+          return distDoor > 1.4 ? { x: door.x, z: door.z } : { x: inX, z: inZ };
         }
         goalX = door.approachX;
         goalZ = door.approachZ;
@@ -1414,7 +1687,7 @@ export function traceBulletSegment(
     shape?: string;
     yaw?: number;
   }> = [],
-  options?: { terrainMargin?: number; includeFloorsAndStairs?: boolean },
+  options?: { terrainMargin?: number; includeFloorsAndStairs?: boolean; islandRadius?: number; biome?: MapBiome },
 ): BulletObstacleHit | null {
   const dx = bx - ax;
   const dy = by - ay;
@@ -1641,7 +1914,7 @@ export function traceBulletSegment(
     const px = ax + dx * t;
     const py = ay + dy * t;
     const pz = az + dz * t;
-    const th = getTerrainHeightAt(px, pz, islandSeed, compact) + terrainMargin;
+    const th = getTerrainHeightAt(px, pz, islandSeed, compact, options?.islandRadius, options?.biome) + terrainMargin;
     if (py <= th) {
       recordHit(t, 'terrain');
       break;
@@ -1680,6 +1953,8 @@ export function hasLineOfSight(
     shape?: string;
     yaw?: number;
   }> = [],
+  islandRadius?: number,
+  biome?: MapBiome,
 ): boolean {
   const startY = ay + 1.38;
   const endY = by + 1.22;
@@ -1689,6 +1964,8 @@ export function hasLineOfSight(
     traceBulletSegment(ax, startY, az, bx, endY, bz, islandSeed, compact, buildings, builtWalls, {
       terrainMargin: 0.15,
       includeFloorsAndStairs: false,
+      islandRadius,
+      biome,
     }) === null
   );
 }
@@ -2021,7 +2298,13 @@ export function sanitizeMatchParticipants(
       localAssigned = true;
     }
 
-    const team = isLocalPlayer ? 1 : p.team >= 2 ? p.team : teamCounter++;
+    const team = isLocalPlayer
+      ? 1
+      : !wantsLocal && Number.isFinite(p.team) && p.team >= 1
+      ? p.team
+      : p.team >= 2
+      ? p.team
+      : teamCounter++;
     result.push({
       ...p,
       loadout: sanitizeLoadout(p.loadout),
@@ -2047,6 +2330,9 @@ export function createRoyaleParticipants(params: {
   pickaxePool?: ReadonlyArray<PickaxeId>;
   gliderPool?: ReadonlyArray<GliderId>;
   backGearPool?: ReadonlyArray<string>;
+  teamMode?: TeamMode;
+  fill?: boolean;
+  partyMembers?: ReadonlyArray<MatchParticipant>;
 }): MatchParticipant[] {
   const safeLoadout = sanitizeLoadout(params.playerLoadout);
   const usedNames = new Set<string>([params.playerCallsign.trim().toUpperCase()]);
@@ -2057,6 +2343,9 @@ export function createRoyaleParticipants(params: {
   const pickPool = params.pickaxePool?.length ? params.pickaxePool : undefined;
   const gliderPool = params.gliderPool?.length ? params.gliderPool : undefined;
   const backPool = params.backGearPool?.length ? params.backGearPool : undefined;
+  const teamMode: TeamMode = params.teamMode ?? 'solo';
+  const teamSize = getTeamSize(teamMode);
+  const fill = params.fill !== false;
 
   const participants: MatchParticipant[] = [
     {
@@ -2069,6 +2358,25 @@ export function createRoyaleParticipants(params: {
       spawnIndex: 0,
     },
   ];
+
+  // Add party teammates directly on Team 1
+  let team1Count = 1;
+  if (teamSize > 1 && params.partyMembers?.length) {
+    for (const pm of params.partyMembers) {
+      if (pm.id === params.playerId || team1Count >= teamSize) continue;
+      usedNames.add(pm.callsign.trim().toUpperCase());
+      participants.push({
+        ...pm,
+        team: 1,
+        isLocalPlayer: false,
+        loadout: sanitizeLoadout(pm.loadout),
+        spawnIndex: participants.length,
+      });
+      team1Count += 1;
+    }
+  }
+
+  const fillBotsNeeded = teamSize > 1 && fill ? Math.max(0, teamSize - team1Count) : 0;
 
   for (let i = 1; i <= count; i++) {
     let chosen = '';
@@ -2107,14 +2415,19 @@ export function createRoyaleParticipants(params: {
         })
       : { ...safeLoadout };
 
+    const botTeam =
+      i <= fillBotsNeeded
+        ? 1
+        : 2 + Math.floor((i - fillBotsNeeded - 1) / Math.max(1, teamSize));
+
     participants.push({
       id: `island_bot_${params.islandSeed}_${i}`,
       callsign: chosen,
-      team: i + 1,
+      team: botTeam,
       isLocalPlayer: false,
       accountLevel: Math.max(1, params.playerLevel + ((i % 7) - 3)),
       loadout: botLoadout,
-      spawnIndex: i,
+      spawnIndex: participants.length,
     });
   }
 
@@ -2160,3 +2473,83 @@ export function appendUniqueChatMessage(
   return next;
 }
 
+export type InventorySortMode = 'shotgun_first' | 'ar_first' | 'rarity';
+
+const RARITY_SORT_RANK: Record<RarityTier, number> = {
+  mythic: 6,
+  legendary: 5,
+  epic: 4,
+  rare: 3,
+  uncommon: 2,
+  common: 1,
+};
+
+function getHotbarItemSortScore(item: HotbarItem, mode: InventorySortMode): number {
+  if (item.kind === 'empty') return -1000;
+  const rarityScore = (RARITY_SORT_RANK[item.rarity] ?? 1) * 10;
+  if (mode === 'rarity') {
+    const classTiebreak =
+      item.kind === 'gun' ? 6 : item.kind === 'mobility' ? 4 : 2;
+    return rarityScore + classTiebreak;
+  }
+  if (item.kind === 'gun') {
+    const g = item.gunId;
+    if (mode === 'shotgun_first') {
+      if (g === 'foundry_shotgun') return 600 + rarityScore;
+      if (g === 'viper_smg' || g === 'compact_smg') return 500 + rarityScore;
+      if (g === 'pulse_carbine') return 400 + rarityScore;
+      if (g === 'marksman_rifle' || g === 'apex_railgun') return 350 + rarityScore;
+      return 300 + rarityScore;
+    }
+    // ar_first
+    if (g === 'pulse_carbine') return 600 + rarityScore;
+    if (g === 'foundry_shotgun') return 500 + rarityScore;
+    if (g === 'viper_smg' || g === 'compact_smg') return 420 + rarityScore;
+    if (g === 'marksman_rifle' || g === 'apex_railgun') return 360 + rarityScore;
+    return 300 + rarityScore;
+  }
+  if (item.kind === 'mobility') {
+    return (item.movementId === 'grappler' ? 220 : 200) + rarityScore;
+  }
+  if (item.kind === 'heal') {
+    if (item.healId === 'chug_splash') return 180 + rarityScore;
+    if (item.healId === 'mini_shield') return 170 + rarityScore;
+    if (item.healId === 'big_shield') return 160 + rarityScore;
+    if (item.healId === 'medkit') return 150 + rarityScore;
+    return 140 + rarityScore;
+  }
+  return 100 + rarityScore;
+}
+
+/**
+ * Pure inventory sorter: keeps Pickaxe locked at slot 0, sorts slots 1..5 by weapon-class preset or rarity,
+ * and pushes empty slots cleanly to the end.
+ */
+export function sortHotbarItems(
+  items: ReadonlyArray<HotbarItem>,
+  mode: InventorySortMode = 'shotgun_first',
+): HotbarItem[] {
+  const bySlot = new Map<number, HotbarItem>();
+  for (const it of items) bySlot.set(it.slot, it);
+  const pickaxe: HotbarItem = bySlot.get(0) ?? {
+    slot: 0,
+    kind: 'pickaxe',
+    name: 'Default Pickaxe',
+    rarity: 'common',
+  };
+  const restSlots: HotbarSlot[] = [1, 2, 3, 4, 5];
+  const rest: HotbarItem[] = restSlots.map(
+    (s) =>
+      bySlot.get(s) ?? {
+        slot: s,
+        kind: 'empty' as const,
+        name: 'Empty',
+        rarity: 'common' as const,
+      },
+  );
+  const sorted = [...rest].sort((a, b) => getHotbarItemSortScore(b, mode) - getHotbarItemSortScore(a, mode));
+  return [
+    { ...pickaxe, slot: 0 },
+    ...sorted.map((it, idx) => ({ ...it, slot: (idx + 1) as HotbarSlot })),
+  ];
+}

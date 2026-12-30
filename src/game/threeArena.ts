@@ -153,14 +153,51 @@ function createLootProp(
   );
 
   if (spawn.kind === 'gun') {
-    const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.16, 0.72)), darkMat);
-    const barrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.036, 0.042, 0.48, 8)), accentMat);
+    const gunId = spawn.gunId ?? 'pulse_carbine';
+    const isPistol = gunId === 'rust_pistol';
+    const isSmg = gunId === 'viper_smg' || gunId === 'compact_smg';
+    const isCompact = gunId === 'compact_smg';
+    const isShotgun = gunId === 'foundry_shotgun';
+    const isSniper = gunId === 'marksman_rifle' || gunId === 'apex_railgun';
+    const woodMat = trackMat(new THREE.MeshStandardMaterial({ color: '#78350F', roughness: 0.72 }));
+
+    const bodyLen = isPistol ? 0.34 : isSmg ? 0.52 : isShotgun ? 0.68 : isSniper ? 0.88 : 0.7;
+    const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.14, bodyLen)), darkMat);
+    const barrelLen = isPistol ? 0.2 : isSmg ? 0.26 : isShotgun ? 0.48 : isSniper ? 0.72 : 0.46;
+    const barrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.034, barrelLen, 8)), accentMat);
     barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.03, 0.45);
-    const grip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 0.22, 0.12)), accentMat);
-    grip.position.set(0, -0.14, -0.15);
-    grip.rotation.x = 0.22;
+    barrel.position.set(0, 0.03, bodyLen * 0.5 + barrelLen * 0.35);
+    const grip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.085, 0.2, 0.1)), darkMat);
+    grip.position.set(0, -0.12, -bodyLen * 0.22);
+    grip.rotation.x = 0.24;
     spinGroup.add(body, barrel, grip);
+
+    if (!isPistol && !isCompact) {
+      const stock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.085, 0.16, 0.32)), isShotgun ? woodMat : darkMat);
+      stock.position.set(0, -0.02, -bodyLen * 0.5 - 0.14);
+      spinGroup.add(stock);
+    }
+    if (isShotgun) {
+      const pump = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.28, 10)), woodMat);
+      pump.rotation.x = Math.PI / 2;
+      pump.position.set(0, -0.04, 0.34);
+      spinGroup.add(pump);
+    } else if (isCompact) {
+      const topMag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.095, 0.055, 0.38)), accentMat);
+      topMag.position.set(0, 0.1, 0.05);
+      spinGroup.add(topMag);
+    } else if (!isPistol) {
+      const mag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.075, 0.22, 0.09)), accentMat);
+      mag.position.set(0, -0.12, 0.12);
+      mag.rotation.x = -0.22;
+      spinGroup.add(mag);
+    }
+    if (isSniper) {
+      const scope = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.048, 0.042, 0.38, 10)), accentMat);
+      scope.rotation.x = Math.PI / 2;
+      scope.position.set(0, 0.14, 0.04);
+      spinGroup.add(scope);
+    }
   } else if (spawn.kind === 'mini_shield' || spawn.kind === 'big_shield' || spawn.kind === 'chug_splash') {
     const isBig = spawn.kind === 'big_shield';
     const flask = new THREE.Mesh(
@@ -182,9 +219,25 @@ function createLootProp(
     const crossB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.24, 0.26)), accentMat);
     spinGroup.add(box, crossA, crossB);
   } else if (spawn.kind === 'ammo') {
-    const box = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.34, 0.38)), accentMat);
-    const strap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.6, 0.08, 0.42)), darkMat);
-    spinGroup.add(box, strap);
+    // Distinct olive-green military Ammo Crate with gold cartridges & yellow latch straps
+    const oliveMat = trackMat(new THREE.MeshStandardMaterial({ color: '#3F6212', roughness: 0.65, metalness: 0.22 }));
+    const brassMat = trackMat(new THREE.MeshStandardMaterial({ color: '#FACC15', emissive: '#D97706', emissiveIntensity: 0.38, roughness: 0.25, metalness: 0.85 }));
+    const crate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.34, 0.36)), oliveMat);
+    const lid = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.66, 0.08, 0.4)), oliveMat);
+    lid.position.y = 0.18;
+    const strapL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.44, 0.41)), brassMat);
+    strapL.position.x = -0.18;
+    const strapR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.44, 0.41)), brassMat);
+    strapR.position.x = 0.18;
+    const handle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.04, 0.05)), darkMat);
+    handle.position.y = 0.26;
+    const bulletA = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.18, 6)), brassMat);
+    bulletA.position.set(-0.08, 0.25, 0.22);
+    const bulletB = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.18, 6)), brassMat);
+    bulletB.position.set(0.0, 0.25, 0.22);
+    const bulletC = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.18, 6)), brassMat);
+    bulletC.position.set(0.08, 0.25, 0.22);
+    spinGroup.add(crate, lid, strapL, strapR, handle, bulletA, bulletB, bulletC);
   } else if (spawn.kind === 'grappler') {
     const handle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.22, 0.5)), darkMat);
     const claw = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.18, 0.38, 4)), accentMat);
@@ -254,8 +307,9 @@ export function buildArena3D(
   compact = false,
   training = false,
   biome: MapBiome = compact ? 'neon' : 'emerald',
+  playerCount?: number,
 ): BuiltArenaScene {
-  const layout = generateArenaLayout(islandSeed, { compact, training, biome });
+  const layout = generateArenaLayout(islandSeed, { compact, training, biome, playerCount });
   const isDesert = biome === 'desert';
   const isNeon = biome === 'neon';
   const group = new THREE.Group();
@@ -287,8 +341,8 @@ export function buildArena3D(
   const metalTex = getBuildMaterialTexture('metal', maxAniso);
   const stormTex = getStormWallTexture(maxAniso);
 
-  // 0. Biome-Tailored Sky Dome (Emerald Daylight / Sunburst Golden Sunset / Neon Twilight Dusk)
-  const skyRadius = compact ? 340 : 520;
+  // 0. Biome-Tailored Sky Dome (scaled cleanly past expanded flat-land island radius)
+  const skyRadius = Math.max(compact ? 440 : 680, layout.radius * 2.1);
   const skyGeo = trackGeo(new THREE.SphereGeometry(skyRadius, 24, 16));
   const skyPos = skyGeo.attributes.position as THREE.BufferAttribute;
   const skyCols = new Float32Array(skyPos.count * 3);
@@ -343,8 +397,8 @@ export function buildArena3D(
   for (let c = 0; c < cloudCount; c++) {
     const cluster = new THREE.Group();
     const ang = (c / cloudCount) * Math.PI * 2;
-    const dist = (compact ? 114 : 182) + (c % 3) * 38;
-    cluster.position.set(Math.cos(ang) * dist, 76 + (c % 4) * 9, Math.sin(ang) * dist);
+    const dist = layout.radius * 0.88 + (c % 3) * 44;
+    cluster.position.set(Math.cos(ang) * dist, 78 + (c % 4) * 9, Math.sin(ang) * dist);
     for (let p = 0; p < 4; p++) {
       const puff = new THREE.Mesh(cloudPuffGeo, p >= 2 ? cloudWarmMat : cloudMat);
       const centerBoost = p === 1 || p === 2 ? 4.2 : 0.8;
@@ -389,7 +443,7 @@ export function buildArena3D(
       oceanMat,
     );
     lakeWater.rotation.x = -Math.PI / 2;
-    lakeWater.position.set(66, getTerrainHeightAt(66, -56, islandSeed, compact) + 0.14, -56);
+    lakeWater.position.set(66, getTerrainHeightAt(66, -56, islandSeed, compact, layout.radius, biome) + 0.14, -56);
     group.add(lakeWater);
     if (isDesert) {
       // Sunburst Mesa oasis rim sand ring
@@ -398,14 +452,14 @@ export function buildArena3D(
         trackMat(new THREE.MeshStandardMaterial({ color: '#FDE68A', roughness: 0.9 })),
       );
       oasisRim.rotation.x = -Math.PI / 2;
-      oasisRim.position.set(66, getTerrainHeightAt(66, -56, islandSeed, compact) + 0.08, -56);
+      oasisRim.position.set(66, getTerrainHeightAt(66, -56, islandSeed, compact, layout.radius, biome) + 0.08, -56);
       group.add(oasisRim);
     }
   }
 
-  // 1. Memory-Optimized Biome Terrain (60x60 compact / 84x84 full — cuts vertices 62-80% for 8GB RAM!)
-  const planeSpan = compact ? 280 : 460;
-  const segs = compact ? 60 : 84;
+  // 1. Memory-Optimized Biome Terrain dynamically sized to match layout.radius + wide ocean apron
+  const planeSpan = Math.ceil((layout.radius * 2 + 120) / 20) * 20;
+  const segs = compact ? 64 : 92;
   const terrainGeo = trackGeo(new THREE.PlaneGeometry(planeSpan, planeSpan, segs, segs));
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
@@ -421,28 +475,28 @@ export function buildArena3D(
   for (let i = 0; i < posAttr.count; i++) {
     const x = posAttr.getX(i);
     const z = posAttr.getZ(i);
-    const y = getTerrainHeightAt(x, z, islandSeed, compact);
+    const y = getTerrainHeightAt(x, z, islandSeed, compact, layout.radius, biome);
     posAttr.setY(i, y);
 
     let nearBldg = 0;
     for (const b of layout.buildings) {
       const dx = Math.abs(x - b.x) - b.width * 0.56;
       const dz = Math.abs(z - b.z) - b.depth * 0.56;
-      if (dx < 4.2 && dz < 4.2) {
-        const d = Math.max(0, Math.max(dx, dz)) / 4.2;
+      if (dx < 4.5 && dz < 4.5) {
+        const d = Math.max(0, Math.max(dx, dz)) / 4.5;
         nearBldg = Math.max(nearBldg, 1 - d);
       }
     }
 
     const radial = Math.hypot(x, z);
-    if (y > 16.5) {
-      tmpColor.copy(cSlope).lerp(cPeak, Math.min(1, (y - 16.5) / 10));
-    } else if (y > 8.2) {
-      tmpColor.copy(cMid).lerp(cSlope, Math.min(1, (y - 8.2) / 8.5));
-    } else if (radial > layout.radius - 20 && y < 3.2) {
+    if (y > 6.8) {
+      tmpColor.copy(cSlope).lerp(cPeak, Math.min(1, (y - 6.8) / 5));
+    } else if (y > 3.6) {
+      tmpColor.copy(cMid).lerp(cSlope, Math.min(1, (y - 3.6) / 3.4));
+    } else if (radial > layout.radius - 18 && y < 2.8) {
       tmpColor.copy(cShore).lerp(cLow, 0.28);
     } else {
-      tmpColor.copy(cLow).lerp(cMid, Math.min(1, y / 6.5));
+      tmpColor.copy(cLow).lerp(cMid, Math.min(1, y / 3.8));
     }
     if (nearBldg > 0) {
       tmpColor.lerp(cPad, nearBldg * 0.72);
@@ -709,7 +763,7 @@ export function buildArena3D(
       { x: 16, z: 18 },
     ];
     pillarCoords.forEach((pc, i) => {
-      const py = getTerrainHeightAt(pc.x, pc.z, islandSeed, compact);
+      const py = getTerrainHeightAt(pc.x, pc.z, islandSeed, compact, layout.radius, biome);
       const base = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.15, 1.45, 1.2, 8)), pillarBaseMat);
       base.position.set(pc.x, py + 0.6, pc.z);
       const beam = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.45, 0.75, 18, 8)), i % 2 === 0 ? holoMat : holoMagMat);
@@ -758,8 +812,8 @@ export function buildArena3D(
       const z0 = -62 - (s / plazaSegs) * 25;
       const z1 = -62 - ((s + 1) / plazaSegs) * 25;
       const zm = (z0 + z1) * 0.5;
-      const y0 = getTerrainHeightAt(0, z0, islandSeed, compact);
-      const y1 = getTerrainHeightAt(0, z1, islandSeed, compact);
+      const y0 = getTerrainHeightAt(0, z0, islandSeed, compact, layout.radius, biome);
+      const y1 = getTerrainHeightAt(0, z1, islandSeed, compact, layout.radius, biome);
       const slab = new THREE.Mesh(
         trackGeo(new THREE.BoxGeometry(10.6, 0.34, Math.abs(z1 - z0) + 0.5)),
         cobbleMat,
@@ -773,7 +827,7 @@ export function buildArena3D(
     // Low stone balustrades flanking the Citadel bridge walkway
     for (const side of [-1, 1]) {
       for (const bz of [-65, -70, -82]) {
-        const by = getTerrainHeightAt(side * 5.8, bz, islandSeed, compact);
+        const by = getTerrainHeightAt(side * 5.8, bz, islandSeed, compact, layout.radius, biome);
         const pillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 1.35, 1.15)), statueStoneMat);
         pillar.position.set(side * 5.8, by + 0.68, bz);
         pillar.castShadow = true;
@@ -783,7 +837,7 @@ export function buildArena3D(
       // Colossal Twin Carved Sentinel Shield Statues flanking the approach (x = ±7.2, z = -76)
       const sx = side * 7.2;
       const sz = -76;
-      const sy = getTerrainHeightAt(sx, sz, islandSeed, compact);
+      const sy = getTerrainHeightAt(sx, sz, islandSeed, compact, layout.radius, biome);
       const statue = new THREE.Group();
       statue.position.set(sx, sy, sz);
       statue.rotation.y = side * -0.25;
@@ -817,7 +871,7 @@ export function buildArena3D(
       [-8.2, -72.2],
       [8.5, -71.2],
     ]) {
-      const by = getTerrainHeightAt(bx, bz, islandSeed, compact);
+      const by = getTerrainHeightAt(bx, bz, islandSeed, compact, layout.radius, biome);
       const barrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.48, 0.46, 1.05, 12)), barrelWoodMat);
       barrel.position.set(bx, by + 0.52, bz);
       barrel.castShadow = true;
@@ -845,6 +899,10 @@ export function buildArena3D(
       [74, -14, 68, -48],
       [-12, 0, -76, 16],
       [-76, 16, -72, 58],
+      [-66, -112, -12, -96],
+      [12, -96, 66, -112],
+      [-66, 114, -12, 90],
+      [12, 90, 66, 114],
     ];
     const p0 = new THREE.Vector3();
     const p1 = new THREE.Vector3();
@@ -858,8 +916,8 @@ export function buildArena3D(
         const az = z1 + (z2 - z1) * t0;
         const bx = x1 + (x2 - x1) * t1;
         const bz = z1 + (z2 - z1) * t1;
-        p0.set(ax, getTerrainHeightAt(ax, az, islandSeed, compact) + 0.08, az);
-        p1.set(bx, getTerrainHeightAt(bx, bz, islandSeed, compact) + 0.08, bz);
+        p0.set(ax, getTerrainHeightAt(ax, az, islandSeed, compact, layout.radius, biome) + 0.08, az);
+        p1.set(bx, getTerrainHeightAt(bx, bz, islandSeed, compact, layout.radius, biome) + 0.08, bz);
         mid.copy(p0).add(p1).multiplyScalar(0.5);
         const segLen = p0.distanceTo(p1) + 0.45;
         const slab = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.0, 0.28, segLen)), roadMat);
@@ -895,7 +953,7 @@ export function buildArena3D(
     const tx = Math.cos(angle) * rad;
     const tz = Math.sin(angle) * rad;
     if (isNearBlocked(tx, tz)) continue;
-    const ty = getTerrainHeightAt(tx, tz, islandSeed, compact);
+    const ty = getTerrainHeightAt(tx, tz, islandSeed, compact, layout.radius, biome);
     if (ty > 15.5) continue;
     const scale = 0.92 + (i % 5) * 0.16;
     const inSpecialZone = tz < -40 || i % 7 === 0;
@@ -1157,7 +1215,7 @@ export function buildArena3D(
     const r = 4 + Math.sqrt((i + 1) / tuftCount) * (layout.radius - 10);
     const gx = Math.cos(a) * r;
     const gz = Math.sin(a) * r;
-    const gy = getTerrainHeightAt(gx, gz, islandSeed, compact);
+    const gy = getTerrainHeightAt(gx, gz, islandSeed, compact, layout.radius, biome);
     dummy.position.set(gx, gy + 0.28, gz);
     dummy.rotation.set(0, a, 0);
     dummy.scale.set(1 + (i % 3) * 0.25, 0.8 + (i % 4) * 0.2, 1);
@@ -1244,7 +1302,7 @@ export function buildArena3D(
     const wheelMat = trackMat(new THREE.MeshStandardMaterial({ color: '#0F172A', roughness: 0.7 }));
 
     for (const vc of vanCoords) {
-      const vy = getTerrainHeightAt(vc.x, vc.z, islandSeed, compact);
+      const vy = getTerrainHeightAt(vc.x, vc.z, islandSeed, compact, layout.radius, biome);
       const van = new THREE.Group();
       van.position.set(vc.x, vy, vc.z);
       van.rotation.y = vc.yaw;
@@ -1282,7 +1340,7 @@ export function buildArena3D(
   const llamaPackMat = trackMat(new THREE.MeshStandardMaterial({ color: '#FACC15', roughness: 0.4 }));
   llamaCoords.forEach((lc, idx) => {
     const id = `llama_${idx + 1}`;
-    const ly = getTerrainHeightAt(lc.x, lc.z, islandSeed, compact);
+    const ly = getTerrainHeightAt(lc.x, lc.z, islandSeed, compact, layout.radius, biome);
     llamas.push({ id, x: lc.x, y: ly, z: lc.z });
 
     const lg = new THREE.Group();
@@ -1337,7 +1395,7 @@ export function buildArena3D(
   const slurpRimMat = trackMat(new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.4, metalness: 0.7 }));
   barrelCoords.forEach((bc, idx) => {
     const id = `slurp_barrel_${idx + 1}`;
-    const by = getTerrainHeightAt(bc.x, bc.z, islandSeed, compact);
+    const by = getTerrainHeightAt(bc.x, bc.z, islandSeed, compact, layout.radius, biome);
     slurpBarrels.push({ id, x: bc.x, y: by, z: bc.z });
     const bg = new THREE.Group();
     bg.position.set(bc.x, by + 0.06, bc.z);
@@ -1355,7 +1413,7 @@ export function buildArena3D(
 
   // 3B5. Dedicated Fortnite Radial-Blue Lobby Stage Pedestal (visible only in Lobby exhibition mode)
   const lobbyStageGroup = new THREE.Group();
-  const lobbyBaseY = getTerrainHeightAt(0, -26, islandSeed, compact);
+  const lobbyBaseY = getTerrainHeightAt(0, -26, islandSeed, compact, layout.radius, biome);
   lobbyStageGroup.position.set(0, lobbyBaseY, -26);
   lobbyStageGroup.visible = false;
 
@@ -1469,12 +1527,40 @@ export function buildArena3D(
   const dynamicLootPool: Array<{
     group: THREE.Group;
     spinGroup: THREE.Group;
+    gunMesh: THREE.Group;
+    ammoMesh: THREE.Group;
+    shieldMesh: THREE.Group;
+    medkitMesh: THREE.Group;
+    bandageMesh: THREE.Group;
+    genericMesh: THREE.Mesh;
     meshMat: THREE.MeshStandardMaterial;
     ringMat: THREE.MeshBasicMaterial;
     beaconMat: THREE.MeshBasicMaterial;
     active: boolean;
   }> = [];
-  for (let i = 0; i < 32; i++) {
+  const dynGunDarkMat = trackMat(new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.42, metalness: 0.65 }));
+  const dynAmmoMat = trackMat(new THREE.MeshStandardMaterial({ color: '#3F6212', roughness: 0.55, metalness: 0.35 }));
+  const dynAmmoBandMat = trackMat(new THREE.MeshStandardMaterial({ color: '#FACC15', roughness: 0.4, metalness: 0.4 }));
+  const dynWhiteMat = trackMat(new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.38 }));
+  const dynRedMat = trackMat(new THREE.MeshStandardMaterial({ color: '#EF4444', roughness: 0.38 }));
+  const dynCapMat = trackMat(new THREE.MeshStandardMaterial({ color: '#CBD5E1', roughness: 0.35, metalness: 0.65 }));
+
+  const dynGunBodyGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.14, 0.66));
+  const dynGunBarrelGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.036, 0.42, 8));
+  const dynGunGripGeo = trackGeo(new THREE.BoxGeometry(0.09, 0.22, 0.1));
+  const dynAmmoBoxGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.22, 0.24));
+  const dynAmmoStripeGeo = trackGeo(new THREE.BoxGeometry(0.38, 0.05, 0.26));
+  const dynShieldBodyGeo = trackGeo(new THREE.CylinderGeometry(0.13, 0.14, 0.28, 10));
+  const dynShieldCapGeo = trackGeo(new THREE.CylinderGeometry(0.065, 0.065, 0.08, 8));
+  const dynMedBoxGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.18, 0.3));
+  const dynMedCrossAGeo = trackGeo(new THREE.BoxGeometry(0.2, 0.03, 0.06));
+  const dynMedCrossBGeo = trackGeo(new THREE.BoxGeometry(0.06, 0.03, 0.2));
+  const dynBandageGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.16, 12));
+  const dynGenericGeo = trackGeo(new THREE.BoxGeometry(0.44, 0.28, 0.44));
+  const dynRingGeo = trackGeo(new THREE.RingGeometry(0.44, 0.65, 16));
+  const dynBeaconGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.14, 4.2, 8));
+
+  for (let i = 0; i < 64; i++) {
     const dGroup = new THREE.Group();
     dGroup.visible = false;
     const spinGroup = new THREE.Group();
@@ -1483,27 +1569,78 @@ export function buildArena3D(
       new THREE.MeshStandardMaterial({
         color: '#F59E0B',
         emissive: '#F59E0B',
-        emissiveIntensity: 0.75,
-        roughness: 0.3,
-        metalness: 0.5,
+        emissiveIntensity: 0.65,
+        roughness: 0.32,
+        metalness: 0.48,
       }),
     );
-    const core = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 0.28, 0.52)), meshMat);
-    spinGroup.add(core);
+
+    const gunMesh = new THREE.Group();
+    const gBody = new THREE.Mesh(dynGunBodyGeo, meshMat);
+    const gBarrel = new THREE.Mesh(dynGunBarrelGeo, dynGunDarkMat);
+    gBarrel.rotation.x = Math.PI / 2;
+    gBarrel.position.set(0, 0.03, 0.42);
+    const gGrip = new THREE.Mesh(dynGunGripGeo, dynGunDarkMat);
+    gGrip.position.set(0, -0.14, -0.12);
+    gGrip.rotation.x = -0.2;
+    gunMesh.add(gBody, gBarrel, gGrip);
+
+    const ammoMesh = new THREE.Group();
+    const aBox = new THREE.Mesh(dynAmmoBoxGeo, dynAmmoMat);
+    const aStripe = new THREE.Mesh(dynAmmoStripeGeo, dynAmmoBandMat);
+    aStripe.position.y = 0.04;
+    ammoMesh.add(aBox, aStripe);
+
+    const shieldMesh = new THREE.Group();
+    const sBody = new THREE.Mesh(dynShieldBodyGeo, meshMat);
+    const sCap = new THREE.Mesh(dynShieldCapGeo, dynCapMat);
+    sCap.position.y = 0.18;
+    shieldMesh.add(sBody, sCap);
+
+    const medkitMesh = new THREE.Group();
+    const mBox = new THREE.Mesh(dynMedBoxGeo, dynWhiteMat);
+    const mCA = new THREE.Mesh(dynMedCrossAGeo, dynRedMat);
+    mCA.position.y = 0.1;
+    const mCB = new THREE.Mesh(dynMedCrossBGeo, dynRedMat);
+    mCB.position.y = 0.1;
+    medkitMesh.add(mBox, mCA, mCB);
+
+    const bandageMesh = new THREE.Group();
+    const bRoll = new THREE.Mesh(dynBandageGeo, dynWhiteMat);
+    bRoll.rotation.z = Math.PI / 2;
+    bandageMesh.add(bRoll);
+
+    const genericMesh = new THREE.Mesh(dynGenericGeo, meshMat);
+
+    spinGroup.add(gunMesh, ammoMesh, shieldMesh, medkitMesh, bandageMesh, genericMesh);
+
     const ringMat = trackMat(
       new THREE.MeshBasicMaterial({ color: '#F59E0B', transparent: true, opacity: 0.8, side: THREE.DoubleSide }),
     );
-    const ring = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.44, 0.65, 16)), ringMat);
+    const ring = new THREE.Mesh(dynRingGeo, ringMat);
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.04;
     const beaconMat = trackMat(
       new THREE.MeshBasicMaterial({ color: '#F59E0B', transparent: true, opacity: 0.28, depthWrite: false }),
     );
-    const beacon = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.14, 4.2, 8)), beaconMat);
+    const beacon = new THREE.Mesh(dynBeaconGeo, beaconMat);
     beacon.position.y = 2.1;
     dGroup.add(spinGroup, ring, beacon);
     group.add(dGroup);
-    dynamicLootPool.push({ group: dGroup, spinGroup, meshMat, ringMat, beaconMat, active: false });
+    dynamicLootPool.push({
+      group: dGroup,
+      spinGroup,
+      gunMesh,
+      ammoMesh,
+      shieldMesh,
+      medkitMesh,
+      bandageMesh,
+      genericMesh,
+      meshMat,
+      ringMat,
+      beaconMat,
+      active: false,
+    });
   }
 
   // 5. Flying 3D Fortnite Battle Bus + Hot Air Balloon
@@ -1547,10 +1684,10 @@ export function buildArena3D(
     }),
   );
   const stormCylinder = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(1, 1, 95, 64, 1, true)),
+    trackGeo(new THREE.CylinderGeometry(1, 1, 160, 64, 1, true)),
     stormMat,
   );
-  stormCylinder.position.set(layout.laserCenterX, 40, layout.laserCenterZ);
+  stormCylinder.position.set(layout.laserCenterX, 70, layout.laserCenterZ);
   stormCylinder.scale.set(layout.laserStartRadius, 1, layout.laserStartRadius);
   group.add(stormCylinder);
 
@@ -1717,12 +1854,12 @@ export function buildArena3D(
     slurpBarrels,
     setLaserState(radius: number, centerX: number, centerZ: number, time: number) {
       const r = Math.max(2, radius);
-      stormCylinder.position.set(centerX, 40, centerZ);
+      stormCylinder.position.set(centerX, 70, centerZ);
       stormCylinder.scale.set(r, 1, r);
       stormTex.offset.y = -(time * 0.14) % 1;
       stormMat.opacity = 0.17 + Math.sin(time * 4.5) * 0.03;
 
-      const groundY = getTerrainHeightAt(centerX, centerZ, islandSeed, compact) + 0.35;
+      const groundY = getTerrainHeightAt(centerX, centerZ, islandSeed, compact, layout.radius, biome) + 0.35;
       stormGroundRing.position.set(centerX, groundY, centerZ);
       stormGroundRing.scale.set(r, r, 1);
     },
@@ -1806,6 +1943,17 @@ export function buildArena3D(
         slot.meshMat.emissive.set(col);
         slot.ringMat.color.set(col);
         slot.beaconMat.color.set(col);
+        const isGun = sp.kind === 'gun';
+        const isAmmo = sp.kind === 'ammo';
+        const isShield = sp.kind === 'mini_shield' || sp.kind === 'big_shield' || sp.kind === 'chug_splash';
+        const isMedkit = sp.kind === 'medkit';
+        const isBandage = sp.kind === 'bandage';
+        slot.gunMesh.visible = isGun;
+        slot.ammoMesh.visible = isAmmo;
+        slot.shieldMesh.visible = isShield;
+        slot.medkitMesh.visible = isMedkit;
+        slot.bandageMesh.visible = isBandage;
+        slot.genericMesh.visible = !isGun && !isAmmo && !isShield && !isMedkit && !isBandage;
       }
     },
     syncChestsActive(activeIds: Set<string>) {

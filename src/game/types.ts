@@ -8,6 +8,7 @@ export type LobbyPlayMode = 'battle_royale' | 'zero_build' | 'reload' | 'tutoria
 export type GunId =
   | 'rust_pistol'
   | 'viper_smg'
+  | 'compact_smg'
   | 'foundry_shotgun'
   | 'pulse_carbine'
   | 'marksman_rifle'
@@ -330,6 +331,7 @@ export interface BuiltWallSegment {
   shape?: BuildShape;
   material?: MaterialType;
   yaw?: number;
+  gridKey?: string;
 }
 
 export type MapBiome = 'emerald' | 'desert' | 'neon';
@@ -427,6 +429,15 @@ export interface MinimapFighterBlip {
   z: number;
   isEnemy: boolean;
 }
+
+export interface FootstepIndicator {
+  id: string;
+  angleDeg: number;
+  distance: number;
+  intensity: number;
+}
+
+export type AdsZoomClass = 'sniper' | 'rifle' | 'shotgun' | null;
 
 export interface CombatSnapshot {
   phase: 'countdown' | 'active' | 'finished';
@@ -530,12 +541,67 @@ export interface CombatSnapshot {
   tutorialDone: boolean;
   bannerMessage: string | null;
   adsActive?: boolean;
+  adsZoomClass?: AdsZoomClass;
+  buildLimitWarning?: string | null;
+  footsteps?: FootstepIndicator[];
   thankedBusDriver?: boolean;
   questsProgress?: {
     chests: number;
     harvest: number;
     elims: number;
   };
+  teamMode?: TeamMode;
+  dbno?: boolean;
+  dbnoBleedSeconds?: number;
+  reviveProgress?: number;
+  revivingTeammateName?: string | null;
+  teammates?: TeammateHudInfo[];
+  spectating?: SpectatingState | null;
+  killerId?: string | null;
+  killerCallsign?: string | null;
+}
+
+export type TeamMode = 'solo' | 'duo' | 'trio' | 'squad';
+export type SpectatorTargetKind = 'killer' | 'teammate' | null;
+
+export interface PartyMember {
+  playerId: string;
+  callsign: string;
+  accountLevel: number;
+  loadout: FighterLoadout;
+  ready: boolean;
+  isLeader: boolean;
+}
+
+export interface PartyState {
+  partyId: string;
+  leaderId: string;
+  teamMode: TeamMode;
+  fill: boolean;
+  members: PartyMember[];
+}
+
+export interface TeammateHudInfo {
+  id: string;
+  callsign: string;
+  hp: number;
+  maxHp: number;
+  shield: number;
+  dbno: boolean;
+  eliminated: boolean;
+  rebootCardAvailable: boolean;
+  loadout: FighterLoadout;
+}
+
+export interface SpectatingState {
+  active: boolean;
+  kind: SpectatorTargetKind;
+  targetId: string;
+  callsign: string;
+  hp: number;
+  shield: number;
+  kills: number;
+  canReboot: boolean;
 }
 
 export type ChatChannel = 'global' | 'squad';
@@ -550,4 +616,3 @@ export interface ChatMessage {
   text: string;
   createdAt: number;
 }
-

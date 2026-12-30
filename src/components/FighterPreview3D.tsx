@@ -55,8 +55,8 @@ export const FighterPreview3D: React.FC<FighterPreview3DProps> = ({
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 40);
-    camera.position.set(0, 1.38, 3.65);
-    camera.lookAt(0, 1.06, 0);
+    camera.position.set(0, 1.38, 4.25);
+    camera.lookAt(0, 0.96, 0);
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSoftwareGl ? 1 : 2));
     renderer.setSize(width, height);

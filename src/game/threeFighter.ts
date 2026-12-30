@@ -7,7 +7,7 @@ import {
   getCarbonWeaveTexture,
   getContactShadowTexture,
 } from './threeTextures';
-import { EmoteId, FighterLoadout, GunId, RarityTier } from './types';
+import { EmoteId, FighterLoadout, GunId, HealItemId, RarityTier } from './types';
 
 export type FighterPose =
   | 'idle'
@@ -59,10 +59,24 @@ export interface FighterRig3D {
   hitFlashMaterials: THREE.MeshStandardMaterial[];
   setGunVisual: (gunId: GunId, drawn: boolean, rarity?: RarityTier) => void;
   setActiveTool: (mode: 'pickaxe' | 'gun' | 'heal' | 'build', gunId?: GunId | null, rarity?: RarityTier) => void;
+  setHealProp: (healId: HealItemId | null) => void;
   setGliderOpen: (open: boolean) => void;
   setMuzzleFlash: (amount: number) => void;
   setHitFlash: (amount: number) => void;
   dispose: () => void;
+  // Internal animation prop hooks
+  _activeHealId?: HealItemId | null;
+  _healProps?: {
+    miniPot: THREE.Group;
+    bigPot: THREE.Group;
+    chugSplash: THREE.Group;
+    splashRing: THREE.Mesh;
+    medkit: THREE.Group;
+    medkitLid: THREE.Group;
+    bandageRoll: THREE.Mesh;
+    bandageWrap: THREE.Mesh;
+  };
+  _lHandGroup?: THREE.Group;
 }
 
 function createAnatomicalLathe(pts: ReadonlyArray<readonly [number, number]>, segs = 18): THREE.LatheGeometry {
@@ -1161,24 +1175,200 @@ export function buildFighterRig3D(
     }),
   );
 
+  const gunWoodMat = trackMat(new THREE.MeshStandardMaterial({ color: '#78350F', roughness: 0.72, metalness: 0.08 }));
+  const gunSteelMat = trackMat(new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.32, metalness: 0.78 }));
+  const gunLensMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#38BDF8', emissive: '#0EA5E9', emissiveIntensity: 0.75, roughness: 0.1, metalness: 0.9 }),
+  );
+
   const gunGrip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.036, 0.11, 0.05)), gunMetalMat);
   gunGrip.position.set(0, -0.04, -0.02);
   gunGrip.rotation.x = -0.22;
-  const gunBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.068, 0.24)), gunMetalMat);
-  gunBody.position.set(0, 0.025, 0.06);
-  const gunBarrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.015, 0.018, 0.26, 10)), gunMetalMat);
+  const gunBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.072, 0.28)), gunMetalMat);
+  gunBody.position.set(0, 0.025, 0.07);
+  const gunBarrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.015, 0.019, 0.32, 10)), gunSteelMat);
   gunBarrel.rotation.x = Math.PI / 2;
-  gunBarrel.position.set(0, 0.035, 0.24);
-  const gunAccent = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.02, 0.16)), gunAccentMat);
-  gunAccent.position.set(0, 0.058, 0.09);
+  gunBarrel.position.set(0, 0.035, 0.28);
+  const gunAccent = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.056, 0.018, 0.2)), gunAccentMat);
+  gunAccent.position.set(0, 0.064, 0.09);
+
+  // Class-specific multi-part attachments toggled by setGunVisual
+  const gunStock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.04, 0.086, 0.22)), gunMetalMat);
+  gunStock.position.set(0, 0.008, -0.16);
+  const gunMag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.03, 0.13, 0.05)), gunSteelMat);
+  gunMag.position.set(0, -0.045, 0.12);
+  gunMag.rotation.x = 0.26;
+  const gunTopMag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.046, 0.028, 0.22)), gunLensMat);
+  gunTopMag.position.set(0, 0.074, 0.07);
+  gunTopMag.visible = false;
+  const gunPump = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.18, 10)), gunWoodMat);
+  gunPump.rotation.x = Math.PI / 2;
+  gunPump.position.set(0, -0.008, 0.22);
+  gunPump.visible = false;
+  const gunScopeGroup = new THREE.Group();
+  const scopeTube = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.024, 0.022, 0.22, 10)), gunMetalMat);
+  scopeTube.rotation.x = Math.PI / 2;
+  const scopeFront = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.031, 0.024, 0.06, 10)), gunSteelMat);
+  scopeFront.rotation.x = Math.PI / 2;
+  scopeFront.position.z = 0.12;
+  const scopeLens = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.026, 10)), gunLensMat);
+  scopeLens.position.z = 0.151;
+  gunScopeGroup.add(scopeTube, scopeFront, scopeLens);
+  gunScopeGroup.position.set(0, 0.1, 0.07);
+  gunScopeGroup.visible = false;
+
+  const gunRailCore = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.062, 0.026, 0.34)), gunLensMat);
+  gunRailCore.position.set(0, 0.036, 0.22);
+  gunRailCore.visible = false;
+
+  const gunReflex = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.038, 0.036, 0.055)), gunSteelMat);
+  gunReflex.position.set(0, 0.088, 0.04);
+  gunReflex.visible = false;
+
+  const gunMuzzleBrake = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.036, 0.04, 0.06)), gunSteelMat);
+  gunMuzzleBrake.position.set(0, 0.035, 0.44);
+  gunMuzzleBrake.visible = false;
 
   const muzzleFlashMat = trackMat(
     new THREE.MeshBasicMaterial({ color: '#FBBF24', transparent: true, opacity: 0.0, depthWrite: false }),
   );
   const muzzleFlash = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.08, 0)), muzzleFlashMat);
-  muzzleFlash.position.set(0, 0.035, 0.42);
+  muzzleFlash.position.set(0, 0.035, 0.46);
   muzzleFlash.visible = false;
-  gunGroup.add(gunGrip, gunBody, gunBarrel, gunAccent, muzzleFlash);
+  gunGroup.add(
+    gunGrip,
+    gunBody,
+    gunBarrel,
+    gunAccent,
+    gunStock,
+    gunMag,
+    gunTopMag,
+    gunPump,
+    gunScopeGroup,
+    gunRailCore,
+    gunReflex,
+    gunMuzzleBrake,
+    muzzleFlash,
+  );
+
+  // Bold Sculpted "L" Hand Gesture mounted on right forearm (oriented straight forward across forehead during Take The L!)
+  const lHandGroup = new THREE.Group();
+  lHandGroup.position.set(0.0, -0.265, 0.045);
+  const lHandMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: skin.skinTone, roughness: 0.54, metalness: 0.04 }),
+  );
+  const lPalm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.076, 0.08, 0.036)), lHandMat);
+  lPalm.position.set(0, -0.02, 0);
+  // Straight upright index finger
+  const lIndex = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.017, 0.115, 5, 8)), lHandMat);
+  lIndex.position.set(-0.024, 0.068, 0.008);
+  // Curled middle/ring/pinky knuckle block for unmistakable silhouette
+  const lKnuckles = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.038, 0.044)), lHandMat);
+  lKnuckles.position.set(0.017, 0.004, 0.02);
+  // 90° horizontal thumb jutting sharply outward
+  const lThumb = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.018, 0.1, 5, 8)), lHandMat);
+  lThumb.rotation.z = Math.PI / 2;
+  lThumb.position.set(0.068, -0.038, 0.008);
+  lHandGroup.add(lPalm, lIndex, lKnuckles, lThumb);
+  lHandGroup.visible = false;
+  rightArm.forearm.add(lHandGroup);
+
+  // Distinct 3D Consumable / Heal Props (disappear cleanly when done or cancelled!)
+  const shieldGlassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#38BDF8',
+      emissive: '#0EA5E9',
+      emissiveIntensity: 0.68,
+      transparent: true,
+      opacity: 0.88,
+      roughness: 0.14,
+      metalness: 0.22,
+    }),
+  );
+  const capSilverMat = trackMat(new THREE.MeshStandardMaterial({ color: '#E2E8F0', roughness: 0.35, metalness: 0.65 }));
+  const medWhiteMat = trackMat(new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.38 }));
+  const medRedMat = trackMat(new THREE.MeshStandardMaterial({ color: '#EF4444', emissive: '#DC2626', emissiveIntensity: 0.35, roughness: 0.35 }));
+  const gauzeMat = trackMat(new THREE.MeshStandardMaterial({ color: '#F1F5F9', roughness: 0.82 }));
+
+  // Mini Shield ("small pot") in right hand
+  const miniPot = new THREE.Group();
+  const miniBody = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.062, 0.13, 12)), shieldGlassMat);
+  const miniNeck = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.04, 0.045, 10)), shieldGlassMat);
+  miniNeck.position.y = 0.08;
+  const miniCap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.03, 10)), capSilverMat);
+  miniCap.position.y = 0.11;
+  miniPot.add(miniBody, miniNeck, miniCap);
+  miniPot.position.set(0.0, -0.255, 0.06);
+  miniPot.rotation.x = Math.PI * 0.45;
+  miniPot.visible = false;
+  rightArm.forearm.add(miniPot);
+
+  // Big Shield ("big pot") rounded jug held two-handed in front of chest/mouth
+  const bigPot = new THREE.Group();
+  const bigSphere = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.145, 14, 12)), shieldGlassMat);
+  bigSphere.scale.set(1.0, 1.08, 1.0);
+  const bigNeck = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.058, 0.075, 0.08, 12)), shieldGlassMat);
+  bigNeck.position.y = 0.16;
+  const bigCork = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.062, 0.055, 0.055, 10)), gunWoodMat);
+  bigCork.position.y = 0.215;
+  bigPot.add(bigSphere, bigNeck, bigCork);
+  bigPot.position.set(0, 0.28, 0.36);
+  bigPot.visible = false;
+  torso.add(bigPot);
+
+  // Chug Splash bottle held in right hand during windup (thrown bottle & ground splash spawn in world space so they never follow the player!)
+  const chugSplash = new THREE.Group();
+  const splashBottle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.068, 0.072, 0.18, 12)), shieldGlassMat);
+  const splashLabel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.071, 0.071, 0.06, 12)), medWhiteMat);
+  const splashCap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.03, 10)), capSilverMat);
+  splashCap.position.y = 0.105;
+  chugSplash.add(splashBottle, splashLabel, splashCap);
+  chugSplash.position.set(0.0, -0.255, 0.05);
+  chugSplash.rotation.x = Math.PI * 0.45;
+  chugSplash.visible = false;
+  rightArm.forearm.add(chugSplash);
+
+  const splashRingMat = trackMat(
+    new THREE.MeshBasicMaterial({ color: '#38BDF8', transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false }),
+  );
+  const splashRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.25, 0.55, 20)), splashRingMat);
+  splashRing.rotation.x = -Math.PI / 2;
+  splashRing.position.y = 0.08;
+  splashRing.visible = false;
+  root.add(splashRing);
+
+  // Medkit box with hinged lid that opens visibly during heal
+  const medkit = new THREE.Group();
+  const medBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.11, 0.22)), medWhiteMat);
+  const medCrossA = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.02, 0.045)), medRedMat);
+  medCrossA.position.set(0, 0.062, 0);
+  const medCrossB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.02, 0.14)), medRedMat);
+  medCrossB.position.set(0, 0.062, 0);
+  const medkitLid = new THREE.Group();
+  medkitLid.position.set(0, 0.055, -0.11);
+  const medLidPanel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.05, 0.22)), medWhiteMat);
+  medLidPanel.position.set(0, 0.025, 0.11);
+  const medLidCrossA = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.015, 0.04)), medRedMat);
+  medLidCrossA.position.set(0, 0.055, 0.11);
+  const medLidCrossB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.04, 0.015, 0.12)), medRedMat);
+  medLidCrossB.position.set(0, 0.055, 0.11);
+  medkitLid.add(medLidPanel, medLidCrossA, medLidCrossB);
+  medkit.add(medBase, medCrossA, medCrossB, medkitLid);
+  medkit.position.set(0, 0.24, 0.42);
+  medkit.visible = false;
+  torso.add(medkit);
+
+  // Bandage roll in right hand + forearm gauze wrap around left arm
+  const bandageRoll = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.08, 12)), gauzeMat);
+  bandageRoll.rotation.z = Math.PI / 2;
+  bandageRoll.position.set(0, -0.25, 0.04);
+  bandageRoll.visible = false;
+  rightArm.forearm.add(bandageRoll);
+
+  const bandageWrap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.052, 0.09, 12)), gauzeMat);
+  bandageWrap.position.set(0, -0.13, 0);
+  bandageWrap.visible = false;
+  leftArm.forearm.add(bandageWrap);
 
   // Harvesting Pickaxe (Starter tool in every match)
   const pickDef = getPickaxeDef(loadout.pickaxeId);
@@ -1457,23 +1647,106 @@ export function buildFighterRig3D(
       const rColor = rarity ? RARITY_COLORS[rarity]?.hex ?? gun.color : gun.color;
       gunGroup.visible = drawn;
       if (drawn) pickaxeGroup.visible = false;
-      const isHeavyRifle = gun.tier >= 3;
-      gunBody.scale.z = isHeavyRifle ? 1.55 : gun.tier === 2 ? 1.2 : 0.85;
-      gunBarrel.scale.y = isHeavyRifle ? 1.5 : gun.tier === 2 ? 1.15 : 0.72;
       gunAccentMat.color.set(rColor);
       gunAccentMat.emissive.set(rColor);
+      gunLensMat.color.set(gunId === 'apex_railgun' ? '#FDE047' : '#38BDF8');
+      gunLensMat.emissive.set(gunId === 'apex_railgun' ? '#F59E0B' : '#0EA5E9');
+
+      // Authentic per-class weapon silhouette
+      const isPistol = gunId === 'rust_pistol';
+      const isSmg = gunId === 'viper_smg' || gunId === 'compact_smg';
+      const isCompact = gunId === 'compact_smg';
+      const isShotgun = gunId === 'foundry_shotgun';
+      const isAr = gunId === 'pulse_carbine';
+      const isSniper = gunId === 'marksman_rifle';
+      const isRail = gunId === 'apex_railgun';
+
+      gunStock.visible = !isPistol && !isCompact;
+      gunMag.visible = !isCompact && !isShotgun && !isPistol;
+      gunTopMag.visible = isCompact;
+      gunPump.visible = isShotgun;
+      gunScopeGroup.visible = isSniper || isRail;
+      gunRailCore.visible = isRail;
+      gunReflex.visible = isAr;
+      gunMuzzleBrake.visible = isSniper || isAr;
+
+      if (isPistol) {
+        gunBody.scale.set(0.82, 0.85, 0.62);
+        gunBarrel.scale.set(0.85, 0.42, 0.85);
+        gunBarrel.position.set(0, 0.036, 0.16);
+        muzzleFlash.position.set(0, 0.036, 0.28);
+      } else if (isSmg) {
+        gunBody.scale.set(1.0, 1.05, isCompact ? 1.08 : 0.88);
+        gunBarrel.scale.set(0.95, 0.56, 0.95);
+        gunBarrel.position.set(0, 0.035, 0.22);
+        muzzleFlash.position.set(0, 0.035, 0.36);
+      } else if (isShotgun) {
+        gunBody.scale.set(1.22, 1.12, 1.25);
+        gunBarrel.scale.set(1.55, 1.22, 1.55);
+        gunBarrel.position.set(0, 0.036, 0.32);
+        muzzleFlash.position.set(0, 0.036, 0.54);
+      } else if (isSniper || isRail) {
+        gunBody.scale.set(1.05, 1.15, 1.48);
+        gunBarrel.scale.set(1.18, 1.75, 1.18);
+        gunBarrel.position.set(0, 0.035, 0.42);
+        gunMuzzleBrake.position.set(0, 0.035, 0.68);
+        muzzleFlash.position.set(0, 0.035, 0.72);
+      } else {
+        // Striker Assault Rifle
+        gunBody.scale.set(1.04, 1.06, 1.28);
+        gunBarrel.scale.set(1.02, 1.18, 1.02);
+        gunBarrel.position.set(0, 0.035, 0.3);
+        gunMuzzleBrake.position.set(0, 0.035, 0.49);
+        muzzleFlash.position.set(0, 0.035, 0.54);
+      }
     },
     setActiveTool(mode: 'pickaxe' | 'gun' | 'heal' | 'build', gunId = null, rarity?: RarityTier) {
       if (mode === 'gun' && gunId) {
         this.setGunVisual(gunId, true, rarity);
+        this.setHealProp(null);
       } else if (mode === 'pickaxe') {
         gunGroup.visible = false;
         pickaxeGroup.visible = true;
+        this.setHealProp(null);
       } else {
         gunGroup.visible = false;
         pickaxeGroup.visible = false;
+        this.setHealProp(null);
       }
     },
+    setHealProp(healId: HealItemId | null) {
+      rig._activeHealId = healId;
+      miniPot.visible = healId === 'mini_shield';
+      bigPot.visible = healId === 'big_shield';
+      chugSplash.visible = healId === 'chug_splash';
+      splashRing.visible = false; // ground splash spawns in world space so it never follows the player
+      medkit.visible = healId === 'medkit';
+      bandageRoll.visible = healId === 'bandage';
+      bandageWrap.visible = healId === 'bandage';
+      if (!healId) {
+        miniPot.position.set(0.0, -0.255, 0.06);
+        miniPot.rotation.set(Math.PI * 0.45, 0, 0);
+        chugSplash.position.set(0.0, -0.255, 0.05);
+        chugSplash.rotation.set(Math.PI * 0.45, 0, 0);
+        bigPot.rotation.set(0, 0, 0);
+        medkit.rotation.set(0, 0, 0);
+        medkitLid.rotation.x = 0;
+        splashRingMat.opacity = 0;
+        bandageWrap.scale.set(1, 1, 1);
+      }
+    },
+    _activeHealId: null,
+    _healProps: {
+      miniPot,
+      bigPot,
+      chugSplash,
+      splashRing,
+      medkit,
+      medkitLid,
+      bandageRoll,
+      bandageWrap,
+    },
+    _lHandGroup: lHandGroup,
     setGliderOpen(open: boolean) {
       gliderGroup.visible = open;
     },
@@ -1650,18 +1923,17 @@ export function animateFighterRig(
 
   let dampLambda = 16;
 
+  if (rig._lHandGroup) {
+    rig._lHandGroup.visible = pose === 'emote' && emoteId === 'em_takel';
+  }
+  if (pose !== 'heal' && rig._healProps && rig._activeHealId) {
+    rig.setHealProp(null);
+  }
+
   if (pose === 'ko') {
-    dampLambda = 12;
-    _poseTarget.bpY = 0.22;
-    _poseTarget.bpRx = -Math.PI / 2 + 0.12;
-    _poseTarget.lsRx = 0.35;
-    _poseTarget.lsRz = -0.55;
-    _poseTarget.rsRx = -0.25;
-    _poseTarget.rsRz = 0.55;
-    _poseTarget.lhRx = 0.18;
-    _poseTarget.lhRz = -0.15;
-    _poseTarget.rhRx = -0.1;
-    _poseTarget.rhRz = 0.22;
+    // Eliminated players vanish instead of lying flat on the ground
+    rig.root.visible = false;
+    return;
   } else if (pose === 'shoot' || pose === 'grapple') {
     dampLambda = 28;
     const recoil = pose === 'shoot' ? Math.sin(Math.min(1, actionProgress) * Math.PI) * 0.2 : 0;
@@ -1697,25 +1969,132 @@ export function animateFighterRig(
     _poseTarget.lsRz = -0.2;
     _poseTarget.lfRx = -1.35 + sway;
   } else if (pose === 'heal') {
-    dampLambda = 14;
-    const pulse = Math.sin(time * 7) * 0.14;
-    _poseTarget.bpY = -0.16;
-    _poseTarget.tRx = 0.28;
-    _poseTarget.hRx = 0.22;
-    _poseTarget.lsRx = -0.95 + pulse;
-    _poseTarget.lsRy = 0.32;
-    _poseTarget.lsRz = -0.22;
-    _poseTarget.lfRx = -1.45;
-    _poseTarget.rsRx = -0.95 - pulse;
-    _poseTarget.rsRy = -0.32;
-    _poseTarget.rsRz = 0.22;
-    _poseTarget.rfRx = -1.45;
-    _poseTarget.lhRx = -0.55;
-    _poseTarget.lhRz = -0.08;
-    _poseTarget.lshRx = 0.95;
-    _poseTarget.rhRx = -0.55;
-    _poseTarget.rhRz = 0.08;
-    _poseTarget.rshRx = 0.95;
+    dampLambda = 16;
+    const healId = rig._activeHealId;
+    const p = Math.max(0, Math.min(1, actionProgress));
+    const props = rig._healProps;
+
+    if (healId === 'chug_splash') {
+      // Throw splash bottle down onto your feet -> splash burst ring expands!
+      const throwPhase = Math.min(1, p * 1.45);
+      _poseTarget.tRx = 0.34;
+      _poseTarget.hRx = 0.36;
+      _poseTarget.rsRx = -1.2 + throwPhase * 1.4;
+      _poseTarget.rfRx = -0.4;
+      _poseTarget.lsRx = -0.45;
+      _poseTarget.lhRx = -0.28;
+      _poseTarget.lshRx = 0.42;
+      _poseTarget.rhRx = -0.18;
+      _poseTarget.rshRx = 0.3;
+      if (props) {
+        // Hide in-hand bottle after windup; world-space thrown jar & splash ring take over at exact release coordinates
+        props.chugSplash.visible = throwPhase < 0.72;
+        props.chugSplash.position.set(0.0, -0.255, 0.05);
+        props.chugSplash.rotation.set(Math.PI * 0.45 - throwPhase * 0.8, 0, 0);
+        props.splashRing.visible = false;
+      }
+    } else if (healId === 'mini_shield') {
+      // One-hand small blue glass bottle -> lift to mouth -> toss away!
+      const sip = p < 0.78 ? Math.sin(Math.min(1, p / 0.78) * Math.PI) : 0;
+      const toss = Math.max(0, (p - 0.78) / 0.22);
+      _poseTarget.bpY = -0.12;
+      _poseTarget.tRx = 0.08 - sip * 0.14;
+      _poseTarget.hRx = -0.18 * sip;
+      _poseTarget.rsRx = -1.55 - sip * 0.35 + toss * 0.95;
+      _poseTarget.rsRy = -0.22;
+      _poseTarget.rfRx = -1.65 + toss * 0.85;
+      _poseTarget.lsRx = -0.18;
+      _poseTarget.lsRz = -0.15;
+      _poseTarget.lhRx = -0.45;
+      _poseTarget.lshRx = 0.82;
+      _poseTarget.rhRx = -0.45;
+      _poseTarget.rshRx = 0.82;
+      if (props) {
+        props.miniPot.visible = toss < 0.95;
+        props.miniPot.position.set(toss * 0.65, -0.255 - toss * 0.42, 0.06 + toss * 0.35);
+        props.miniPot.rotation.set(Math.PI * 0.45 + sip * 0.8 + toss * 4.5, 0, toss * 3.2);
+      }
+    } else if (healId === 'big_shield') {
+      // Both hands cradling big rounded blue glass jug tilted up to drink
+      const gulp = Math.sin(time * 5.2) * 0.08;
+      _poseTarget.bpY = -0.16;
+      _poseTarget.tRx = -0.05 + gulp;
+      _poseTarget.hRx = -0.32 - gulp;
+      _poseTarget.lsRx = -1.38;
+      _poseTarget.lsRy = 0.42;
+      _poseTarget.lfRx = -1.18;
+      _poseTarget.rsRx = -1.38;
+      _poseTarget.rsRy = -0.42;
+      _poseTarget.rfRx = -1.18;
+      _poseTarget.lhRx = -0.5;
+      _poseTarget.lshRx = 0.9;
+      _poseTarget.rhRx = -0.5;
+      _poseTarget.rshRx = 0.9;
+      if (props) {
+        props.bigPot.position.set(0, 0.46 + gulp * 0.12, 0.34);
+        props.bigPot.rotation.x = -0.78 - gulp * 0.6;
+      }
+    } else if (healId === 'medkit') {
+      // White/red hinged medkit box opening in front of crouched player
+      const openAmt = Math.min(1, p * 2.2);
+      const wrap = Math.sin(time * 8.0) * 0.12;
+      _poseTarget.bpY = -0.18;
+      _poseTarget.tRx = 0.28;
+      _poseTarget.hRx = 0.26;
+      _poseTarget.lsRx = -0.92 + wrap;
+      _poseTarget.lsRy = 0.36;
+      _poseTarget.lfRx = -1.2;
+      _poseTarget.rsRx = -0.92 - wrap;
+      _poseTarget.rsRy = -0.36;
+      _poseTarget.rfRx = -1.2;
+      _poseTarget.lhRx = -0.55;
+      _poseTarget.lshRx = 0.96;
+      _poseTarget.rhRx = -0.55;
+      _poseTarget.rshRx = 0.96;
+      if (props) {
+        props.medkitLid.rotation.x = -openAmt * 1.65;
+        props.medkit.position.set(0, 0.18, 0.44);
+      }
+    } else if (healId === 'bandage') {
+      // Wrap white bandage roll visibly around left forearm back-and-forth
+      const orbit = time * 8.5;
+      _poseTarget.bpY = -0.16;
+      _poseTarget.tRx = 0.22;
+      _poseTarget.hRx = 0.24;
+      _poseTarget.lsRx = -0.95;
+      _poseTarget.lsRy = 0.42;
+      _poseTarget.lfRx = -1.25;
+      _poseTarget.rsRx = -0.95 + Math.sin(orbit) * 0.16;
+      _poseTarget.rsRy = -0.35 + Math.cos(orbit) * 0.22;
+      _poseTarget.rfRx = -1.35;
+      _poseTarget.lhRx = -0.5;
+      _poseTarget.lshRx = 0.92;
+      _poseTarget.rhRx = -0.5;
+      _poseTarget.rshRx = 0.92;
+      if (props) {
+        props.bandageWrap.scale.set(1.0 + p * 0.14, 0.8 + p * 0.9, 1.0 + p * 0.14);
+        props.bandageRoll.rotation.x = orbit;
+      }
+    } else {
+      const pulse = Math.sin(time * 7) * 0.14;
+      _poseTarget.bpY = -0.16;
+      _poseTarget.tRx = 0.28;
+      _poseTarget.hRx = 0.22;
+      _poseTarget.lsRx = -0.95 + pulse;
+      _poseTarget.lsRy = 0.32;
+      _poseTarget.lsRz = -0.22;
+      _poseTarget.lfRx = -1.45;
+      _poseTarget.rsRx = -0.95 - pulse;
+      _poseTarget.rsRy = -0.32;
+      _poseTarget.rsRz = 0.22;
+      _poseTarget.rfRx = -1.45;
+      _poseTarget.lhRx = -0.55;
+      _poseTarget.lhRz = -0.08;
+      _poseTarget.lshRx = 0.95;
+      _poseTarget.rhRx = -0.55;
+      _poseTarget.rhRz = 0.08;
+      _poseTarget.rshRx = 0.95;
+    }
   } else if (pose === 'idle') {
     dampLambda = 13;
     const bounce = Math.sin(time * 2.1);
@@ -2063,28 +2442,50 @@ export function animateFighterRig(
       _poseTarget.lhRz = -0.06;
       _poseTarget.rhRz = 0.06;
     } else if (emoteId === 'em_takel') {
-      // Exact Fortnite Take The L: right hand L-salute on forehead + alternating high leg kicks
-      const kick = Math.sin(time * 7.6);
-      const hop = Math.abs(kick);
-      _poseTarget.bpY = hop * 0.14;
-      _poseTarget.tRx = -0.1;
-      _poseTarget.tRy = kick * 0.22;
-      _poseTarget.tRz = kick * 0.09;
-      _poseTarget.hRy = -kick * 0.12;
-      _poseTarget.rsRx = -2.05;
-      _poseTarget.rsRy = -0.42;
-      _poseTarget.rsRz = 0.18;
-      _poseTarget.rfRx = -1.82;
-      _poseTarget.lsRx = -0.55 + kick * 0.55;
-      _poseTarget.lsRy = 0.15;
-      _poseTarget.lsRz = -0.38;
-      _poseTarget.lfRx = -1.05;
-      _poseTarget.lhRx = kick > 0 ? -1.05 * kick : 0.08;
-      _poseTarget.lhRz = -0.1;
-      _poseTarget.lshRx = kick > 0 ? 0.45 : 0.18;
-      _poseTarget.rhRx = kick < 0 ? 1.05 * kick : 0.08;
-      _poseTarget.rhRz = 0.1;
-      _poseTarget.rshRx = kick < 0 ? 0.45 : 0.18;
+      // Classic Fortnite "Take The L": double-bounce hop beat, crisp straight-leg alternating outward scissor kicks,
+      // elbow-out hand-on-hip left arm, and upright sculpted "L" hand centered cleanly across the forehead facing forward!
+      dampLambda = 24;
+      const w = time * 8.2;
+      const s = Math.sin(w);
+      const kickL = Math.max(0, s);
+      const kickR = Math.max(0, -s);
+      const bounce = Math.abs(Math.sin(w));
+
+      _poseTarget.bpY = Math.pow(bounce, 0.72) * 0.17;
+      _poseTarget.bpRz = s * 0.095;
+      _poseTarget.tRx = -0.08 + bounce * 0.05;
+      _poseTarget.tRy = -s * 0.22;
+      _poseTarget.tRz = s * 0.11;
+      // Mild head tilt so forehead stays centered behind the sculpted L-hand
+      _poseTarget.hRx = -0.04 + bounce * 0.03;
+      _poseTarget.hRy = s * 0.07;
+      _poseTarget.hRz = -s * 0.06;
+
+      // Right arm raised cleanly to center forehead; lHandGroup counter-rotates forearm so "L" stands upright facing camera
+      _poseTarget.rsRx = -1.86 + bounce * 0.04;
+      _poseTarget.rsRy = -0.75;
+      _poseTarget.rsRz = 0.0;
+      _poseTarget.rfRx = -1.42;
+      if (rig._lHandGroup) {
+        rig._lHandGroup.rotation.set(-3.08, -0.2, -0.73 + s * 0.06);
+      }
+
+      // Left arm bent sharply in a confident elbow-out hand-on-hip pose
+      _poseTarget.lsRx = 0.22 + bounce * 0.05;
+      _poseTarget.lsRy = 0.96;
+      _poseTarget.lsRz = -0.68 - Math.abs(s) * 0.06;
+      _poseTarget.lfRx = -1.48;
+
+      // Crisp alternating outward high-leg scissor kicks (mostly straight kicking leg, springy planted knee)
+      const lKickAmt = Math.pow(kickL, 0.75);
+      const rKickAmt = Math.pow(kickR, 0.75);
+      _poseTarget.lhRx = kickL > 0.04 ? -1.18 * lKickAmt : 0.24 * rKickAmt;
+      _poseTarget.lhRz = kickL > 0.04 ? -0.58 * lKickAmt : -0.08;
+      _poseTarget.lshRx = kickL > 0.04 ? 0.1 * lKickAmt + (1 - lKickAmt) * 0.28 : 0.42 * rKickAmt;
+
+      _poseTarget.rhRx = kickR > 0.04 ? -1.18 * rKickAmt : 0.24 * lKickAmt;
+      _poseTarget.rhRz = kickR > 0.04 ? 0.58 * rKickAmt : 0.08;
+      _poseTarget.rshRx = kickR > 0.04 ? 0.1 * rKickAmt + (1 - rKickAmt) * 0.28 : 0.42 * lKickAmt;
     } else if (emoteId === 'em_hero_pose') {
       // Repulsor Charge: wide hero stance raising glowing palms forward
       const pulse = Math.sin(time * 5.2);

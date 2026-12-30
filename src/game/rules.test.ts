@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addCappedMaterial,
   appendUniqueChatMessage,
   applyFortniteConsumable,
   applyHealConsumable,
@@ -10,11 +11,14 @@ import {
   computeAiShotSolution,
   computeAiSteerPoint,
   computeBattleBusPose,
+  computeFallDamage,
   computeFighterStats,
   computeGiftCartTotal,
+  computeIslandRadiusForPlayerCount,
   computeNextLaserRadius,
   computeReloadRebootState,
   computeStormPhase,
+  computeUnsupportedBuiltWallIds,
   createEmptyStarterHotbar,
   createRoyaleParticipants,
   createStartingCombatState,
@@ -25,14 +29,19 @@ import {
   findAimAssistTarget,
   generateArenaLayout,
   getBattlePassClaimKey,
+  getBuildGridKey,
   getBuildMaterialStats,
   getBuildPieceSurfaceY,
   getGunDef,
   getHealConfig,
   getRarityMultiplier,
   getTerrainHeightAt,
+  getWeaponAdsProfile,
   hasLineOfSight,
+  isBuildPieceSupported,
   LOBBY_PLAYABLE_MODES,
+  MAX_BUILD_HEIGHT_ABOVE_GROUND,
+  MAX_MATERIAL_PER_TYPE,
   MAX_STORM_PHASES,
   performMagReload,
   removeFriendRecord,
@@ -42,6 +51,7 @@ import {
   sanitizeMatchParticipants,
   shouldAiPrioritizeCombat,
   snapToBuildGrid,
+  sortHotbarItems,
   traceBulletSegment,
   updateCombatHeuristics,
   xpRequiredForLevel,
@@ -523,4 +533,258 @@ test('7-phase longer Storm schedule and 50-player island loot/spawn distribution
   assert.ok(LOBBY_PLAYABLE_MODES.slice(0, 3).every((m) => m.players.includes('50')));
 });
 
+test('imaginary-box grid prevents duplicate walls and BFS collapses floating sky pieces', () => {
+  const kA = getBuildGridKey({ x: 4, y: 0, z: 2, yaw: 0 }, 'wall');
+  const kB = getBuildGridKey({ x: 4, y: 0, z: 2, yaw: Math.PI }, 'wall');
+  assert.equal(kA, kB, 'Same wall edge facing opposite directions must share canonical gridKey');
 
+  const groundWall = {
+    id: 'w_base',
+    ownerId: 'p1',
+    x: 4,
+    y: 0,
+    z: 2,
+    width: 4,
+    height: 3.2,
+    depth: 0.42,
+    hp: 150,
+    maxHp: 150,
+    kind: 'build' as const,
+    shape: 'wall' as const,
+    yaw: 0,
+    gridKey: kA,
+  };
+  const skyFloor = {
+    id: 'w_top',
+    ownerId: 'p1',
+    x: 4,
+    y: 3.2,
+    z: 2,
+    width: 4,
+    height: 0.28,
+    depth: 4,
+    hp: 150,
+    maxHp: 150,
+    kind: 'build' as const,
+    shape: 'floor' as const,
+    yaw: 0,
+  };
+  const skyHigh = { ...skyFloor, id: 'w_high', y: 6.4 };
+
+  assert.equal(isBuildPieceSupported({ x: 20, y: 12, z: 20, width: 4, height: 3.2, depth: 0.42 }, [groundWall], 0, []), false);
+  assert.equal(isBuildPieceSupported(skyFloor, [groundWall], 0, []), true);
+  assert.equal(computeUnsupportedBuiltWallIds([groundWall, skyFloor, skyHigh], () => 0, []).length, 0);
+
+  const collapsed = computeUnsupportedBuiltWallIds([{ ...groundWall, hp: 0 }, skyFloor, skyHigh], () => 0, []);
+  assert.deepEqual(collapsed.sort(), ['w_high', 'w_top']);
+  assert.ok(MAX_BUILD_HEIGHT_ABOVE_GROUND >= 70 && MAX_BUILD_HEIGHT_ABOVE_GROUND < 110);
+});
+
+test('progressive fall damage is reduced gently and scales up on tall drops, with 500 per-material cap', () => {
+  assert.equal(computeFallDamage(0), 0);
+  assert.equal(computeFallDamage(9.5), 0);
+  const low = computeFallDamage(14);
+  const mid = computeFallDamage(24);
+  const high = computeFallDamage(40);
+  assert.ok(low > 0 && low <= 10);
+  assert.ok(mid > low * 2 && mid <= 35);
+  assert.ok(high >= 70 && high <= 100);
+
+  assert.equal(MAX_MATERIAL_PER_TYPE, 500);
+  assert.deepEqual(addCappedMaterial(480, 50), { next: 500, gained: 20, capped: true });
+  assert.deepEqual(addCappedMaterial(500, 30), { next: 500, gained: 0, capped: true });
+  assert.deepEqual(addCappedMaterial(120, 25), { next: 145, gained: 25, capped: false });
+});
+
+test('weapon ADS profiles differentiate sniper/rifle/shotgun and island scales for 50 players', () => {
+  const sniper = getWeaponAdsProfile('marksman_rifle');
+  const ar = getWeaponAdsProfile('pulse_carbine');
+  const smg = getWeaponAdsProfile('compact_smg');
+  const shotgun = getWeaponAdsProfile('foundry_shotgun');
+  assert.equal(sniper.reticle, 'sniper');
+  assert.equal(ar.reticle, 'rifle');
+  assert.equal(smg.reticle, 'rifle');
+  assert.equal(shotgun.reticle, 'shotgun');
+  assert.ok(sniper.fov < ar.fov && ar.fov < shotgun.fov);
+  assert.ok(GUN_CATALOG.some((g) => g.id === 'compact_smg'));
+
+  const r8 = computeIslandRadiusForPlayerCount(8, false);
+  const r50 = computeIslandRadiusForPlayerCount(50, false);
+  assert.ok(r50 >= 250 && r50 > r8 + 80);
+  const layout50 = generateArenaLayout(3, { compact: false, playerCount: 50 });
+  assert.equal(layout50.radius, r50);
+  assert.ok(layout50.spawnPoints.length >= 50);
+});
+
+test('sortHotbarItems locks Pickaxe at slot 0 and sorts weapons/utility/heals across presets', () => {
+  const sample = [
+    { slot: 0 as const, kind: 'pickaxe' as const, name: 'Default Pickaxe', rarity: 'common' as const },
+    { slot: 1 as const, kind: 'heal' as const, name: 'Mini Shield', rarity: 'uncommon' as const, healId: 'mini_shield' as const, count: 3 },
+    { slot: 2 as const, kind: 'empty' as const, name: 'Empty', rarity: 'common' as const },
+    { slot: 3 as const, kind: 'gun' as const, name: 'Scar', rarity: 'epic' as const, gunId: 'pulse_carbine' as const, magAmmo: 30, reserveAmmo: 60 },
+    { slot: 4 as const, kind: 'gun' as const, name: 'Pump', rarity: 'rare' as const, gunId: 'foundry_shotgun' as const, magAmmo: 5, reserveAmmo: 20 },
+    { slot: 5 as const, kind: 'mobility' as const, name: 'Grappler', rarity: 'epic' as const, movementId: 'grappler' as const, count: 6 },
+  ];
+
+  const byShotgun = sortHotbarItems(sample, 'shotgun_first');
+  assert.equal(byShotgun[0].kind, 'pickaxe');
+  assert.equal(byShotgun[1].gunId, 'foundry_shotgun');
+  assert.equal(byShotgun[2].gunId, 'pulse_carbine');
+  assert.equal(byShotgun[3].kind, 'mobility');
+  assert.equal(byShotgun[4].kind, 'heal');
+  assert.equal(byShotgun[5].kind, 'empty');
+
+  const byAr = sortHotbarItems(sample, 'ar_first');
+  assert.equal(byAr[1].gunId, 'pulse_carbine');
+  assert.equal(byAr[2].gunId, 'foundry_shotgun');
+
+  const byRarity = sortHotbarItems(sample, 'rarity');
+  assert.equal(byRarity[1].gunId, 'pulse_carbine');
+  assert.equal(byRarity[2].kind, 'mobility');
+  assert.equal(byRarity[5].kind, 'empty');
+});
+
+test('expanded islands provide wide flat buildable land with no tall interior mountains and consistent biome pads', () => {
+  const r50Full = computeIslandRadiusForPlayerCount(50, false);
+  const r50Compact = computeIslandRadiusForPlayerCount(50, true);
+  assert.ok(r50Full >= 320, `Expected 50-player full island radius >= 320, got ${r50Full}`);
+  assert.ok(r50Compact >= 220, `Expected 50-player compact island radius >= 220, got ${r50Compact}`);
+
+  for (const biome of ['emerald', 'desert', 'neon'] as const) {
+    const compact = biome === 'neon';
+    const layout = generateArenaLayout(2, { compact, biome, playerCount: 50 });
+    assert.ok(
+      layout.buildings.length >= (compact ? 15 : 27),
+      `Expected expanded buildings for ${biome}, got ${layout.buildings.length}`,
+    );
+    for (let i = 0; i < layout.buildings.length; i++) {
+      const a = layout.buildings[i];
+      assert.ok(
+        Math.hypot(a.x, a.z) + Math.max(a.width, a.depth) * 0.5 < layout.radius - 16,
+        `Building ${a.name} too close to island rim`,
+      );
+      for (let j = i + 1; j < layout.buildings.length; j++) {
+        const b = layout.buildings[j];
+        const minClearX = (a.width + b.width) * 0.5 + 8;
+        const minClearZ = (a.depth + b.depth) * 0.5 + 8;
+        assert.ok(
+          Math.abs(a.x - b.x) >= minClearX || Math.abs(a.z - b.z) >= minClearZ,
+          `Buildings ${a.name} and ${b.name} overlap in ${biome}`,
+        );
+      }
+    }
+    let maxInteriorY = -Infinity;
+    const limit = layout.radius * 0.55;
+    for (let x = -limit; x <= limit; x += 40) {
+      for (let z = -limit; z <= limit; z += 40) {
+        if (Math.hypot(x, z) > limit) continue;
+        const y = getTerrainHeightAt(x, z, 2, compact, layout.radius, biome);
+        if (y > maxInteriorY) maxInteriorY = y;
+      }
+    }
+    assert.ok(
+      maxInteriorY < 4.5,
+      `Expected gentle flat interior terrain (<4.5m) for ${biome}, got ${maxInteriorY.toFixed(2)}m`,
+    );
+
+    const b0 = layout.buildings[0];
+    const centerY = getTerrainHeightAt(b0.x, b0.z, 2, compact, layout.radius, biome);
+    const edgeY = getTerrainHeightAt(b0.x + b0.width * 0.4, b0.z, 2, compact, layout.radius, biome);
+    assert.ok(
+      Math.abs(centerY - edgeY) < 0.05,
+      `Expected flat building pad for ${biome} (${centerY} vs ${edgeY})`,
+    );
+  }
+});
+
+test('snapToBuildGrid builds inside the current 4m box the player stands in', () => {
+  const floor = snapToBuildGrid(0.4, 0, -0.3, 0, 'floor', 0);
+  assert.equal(floor.x, 0);
+  assert.equal(floor.z, 0);
+
+  const stairs = snapToBuildGrid(4.2, 0, 0.2, 0, 'stairs', 0);
+  assert.equal(stairs.x, 4);
+  assert.equal(stairs.z, 0);
+
+  const cone = snapToBuildGrid(-3.9, 0, 7.8, Math.PI * 0.5, 'cone', 0);
+  assert.equal(cone.x, -4);
+  assert.equal(cone.z, 8);
+
+  const wallNorth = snapToBuildGrid(0.1, 0, 0.1, 0, 'wall', 0);
+  assert.equal(wallNorth.x, 0);
+  assert.equal(wallNorth.z, 2);
+
+  const wallEast = snapToBuildGrid(4.1, 0, 0.1, Math.PI * 0.5, 'wall', 0);
+  assert.equal(wallEast.x, 6);
+  assert.equal(wallEast.z, 0);
+});
+
+test('createRoyaleParticipants supports Solo, Duo, Trio, Squad, Fill/No Fill, and Party teammates', () => {
+  const baseLoadout = {
+    skinId: 'midas' as const,
+    pickaxeId: 'px_gold_crow' as const,
+    gliderId: 'gl_gold_sovereign' as const,
+    backGearId: 'bg_cape_shroud' as const,
+    auraId: 'aura_sovereign' as const,
+    emoteId: 'em_floss' as const,
+  };
+
+  const duoFill = createRoyaleParticipants({
+    playerId: 'p1',
+    playerCallsign: 'Host',
+    playerLevel: 5,
+    playerLoadout: baseLoadout,
+    islandSeed: 1,
+    botCount: 19,
+    handlePool: SHADOW_PLAYER_HANDLES,
+    teamMode: 'duo',
+    fill: true,
+  });
+  assert.equal(duoFill.filter((p) => p.team === 1).length, 2);
+
+  const duoNoFill = createRoyaleParticipants({
+    playerId: 'p1',
+    playerCallsign: 'Host',
+    playerLevel: 5,
+    playerLoadout: baseLoadout,
+    islandSeed: 1,
+    botCount: 19,
+    handlePool: SHADOW_PLAYER_HANDLES,
+    teamMode: 'duo',
+    fill: false,
+  });
+  assert.equal(duoNoFill.filter((p) => p.team === 1).length, 1);
+
+  const squadParty = createRoyaleParticipants({
+    playerId: 'p1',
+    playerCallsign: 'Host',
+    playerLevel: 5,
+    playerLoadout: baseLoadout,
+    islandSeed: 1,
+    botCount: 19,
+    handlePool: SHADOW_PLAYER_HANDLES,
+    teamMode: 'squad',
+    fill: true,
+    partyMembers: [
+      {
+        id: 'friend_1',
+        callsign: 'Bestie',
+        team: 1,
+        isLocalPlayer: false,
+        accountLevel: 9,
+        loadout: baseLoadout,
+        spawnIndex: 1,
+      },
+    ],
+  });
+  const team1 = squadParty.filter((p) => p.team === 1);
+  assert.equal(team1.length, 4);
+  assert.ok(team1.some((p) => p.id === 'friend_1'));
+
+  const sanitizedDuo = sanitizeMatchParticipants(duoFill);
+  assert.equal(sanitizedDuo.filter((p) => p.team === 1).length, 2);
+
+  const sanitizedSquad = sanitizeMatchParticipants(squadParty);
+  assert.equal(sanitizedSquad.filter((p) => p.team === 1).length, 4);
+  assert.ok(sanitizedSquad.some((p) => p.id === 'friend_1' && p.team === 1));
+});

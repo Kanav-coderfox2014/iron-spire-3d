@@ -6,12 +6,14 @@ interface FighterAvatarProps {
   loadout: FighterLoadout;
   size?: number;
   className?: string;
+  transparentBg?: boolean;
 }
 
 export const FighterAvatar: React.FC<FighterAvatarProps> = ({
   loadout,
   size = 56,
   className = '',
+  transparentBg = false,
 }) => {
   const skin = getSkinDef(loadout.skinId);
   const helmeted =
@@ -27,16 +29,20 @@ export const FighterAvatar: React.FC<FighterAvatarProps> = ({
       width={size}
       height={size}
       viewBox="0 0 64 64"
-      className={`shrink-0 rounded-lg border border-sky-300/35 bg-[#0A193C] shadow-inner ${className}`}
+      className={`shrink-0 ${transparentBg ? '' : 'rounded-lg border border-sky-300/35 bg-[#0A193C] shadow-inner'} ${className}`}
       aria-label={skin.name}
     >
-      <defs>
-        <linearGradient id={`fn-bg-${skin.id}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor={skin.accent} stopOpacity="0.34" />
-          <stop offset="100%" stopColor="#081229" stopOpacity="0.96" />
-        </linearGradient>
-      </defs>
-      <rect x="2" y="2" width="60" height="60" rx="8" fill={`url(#fn-bg-${skin.id})`} />
+      {!transparentBg && (
+        <>
+          <defs>
+            <linearGradient id={`fn-bg-${skin.id}`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor={skin.accent} stopOpacity="0.34" />
+              <stop offset="100%" stopColor="#081229" stopOpacity="0.96" />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="60" height="60" rx="8" fill={`url(#fn-bg-${skin.id})`} />
+        </>
+      )}
 
       {/* Crimson Hero Cape behind Paragon Sentinel */}
       {skin.id === 'paragon_cape' && (
