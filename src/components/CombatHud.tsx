@@ -2,9 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Backpack,
+  Crosshair,
   Crown,
   Hammer,
   HeartPulse,
+  MapPin,
   Pause,
   RotateCcw,
   Shield,
@@ -85,6 +87,8 @@ interface CombatHudProps {
   onCycleMaterial?: () => void;
   onEndMatchEarly?: () => void;
   onSetAds?: (held: boolean) => void;
+  onSetMapPin?: (x: number, z: number) => void;
+  onClearMapPin?: () => void;
   onTriggerEmote?: (emoteId?: EmoteId) => void;
   friendAddedInMatch: boolean;
   onVirtualInput: (next: Partial<VirtualInputState>) => void;
@@ -122,6 +126,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   onCycleMaterial,
   onEndMatchEarly,
   onSetAds,
+  onSetMapPin,
+  onClearMapPin,
   onTriggerEmote,
   friendAddedInMatch,
   onVirtualInput,
@@ -298,41 +304,95 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         phoneMode ? 'p-2' : 'p-3 sm:p-4'
       }`}
     >
-      {/* Floating Opponent Nametags with Shield + HP */}
+      {/* Teammate-Only Floating Nametags (Enemies never leak nametags) */}
       {!outcome &&
-        snapshot.opponentTags.map((tag) => (
+        snapshot.opponentTags
+          .filter((tag) => tag.isTeammate !== false)
+          .map((tag) => (
+            <div
+              key={tag.id}
+              data-testid={`nametag-${tag.id}`}
+              className="absolute z-10 pointer-events-none"
+              style={{
+                left: `${tag.xPct}%`,
+                top: `${tag.yPct}%`,
+                transform: 'translate(-50%, -100%)',
+              }}
+            >
+              <div
+                className={`rounded-md border px-2 py-0.5 text-center shadow-lg ${
+                  tag.onScreen
+                    ? 'border-emerald-300/80 bg-[#07242A]/92'
+                    : 'border-sky-300/85 bg-[#081A33]/95'
+                }`}
+              >
+                <div className="flex items-center justify-center gap-1.5 text-[10px] font-mono-tabular font-bold text-white whitespace-nowrap">
+                  {!tag.onScreen && (
+                    <span className="text-sky-300">{tag.xPct < 50 ? '◀' : '▶'}</span>
+                  )}
+                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  <span>{tag.callsign}</span>
+                  <span className="text-sky-300">{tag.distance}m</span>
+                </div>
+                {tag.shieldPct > 0 && (
+                  <div className="mt-0.5 h-1 w-16 mx-auto rounded-full bg-slate-800 overflow-hidden">
+                    <div className="h-full bg-[#38BDF8]" style={{ width: `${tag.shieldPct}%` }} />
+                  </div>
+                )}
+                <div className="mt-0.5 h-1 w-16 mx-auto rounded-full bg-slate-800 overflow-hidden">
+                  <div className="h-full bg-emerald-400" style={{ width: `${tag.hpPct}%` }} />
+                </div>
+              </div>
+            </div>
+          ))}
+
+      {/* Floating Map Ping Beacon */}
+      {!outcome && snapshot.mapPin && (
+        <div
+          data-testid="world-map-pin"
+          className="absolute z-10 pointer-events-none"
+          style={{
+            left: `${snapshot.mapPin.xPct}%`,
+            top: `${snapshot.mapPin.yPct}%`,
+            transform: 'translate(-50%, -100%)',
+          }}
+        >
+          <div className="flex flex-col items-center">
+            <div className="rounded-md border border-[#FACC15] bg-[#1F1A04]/92 px-2 py-0.5 flex items-center gap-1 text-[10px] font-mono-tabular font-black text-[#FACC15] shadow-lg whitespace-nowrap">
+              {!snapshot.mapPin.onScreen && (
+                <span>{snapshot.mapPin.xPct < 50 ? '◀' : '▶'}</span>
+              )}
+              <MapPin className="w-3 h-3" />
+              <span>PING {snapshot.mapPin.distance}m</span>
+            </div>
+            <div className="w-1 h-4 bg-[#FACC15]/85 rounded-b shadow" />
+          </div>
+        </div>
+      )}
+
+      {/* Floating Reboot Van Markers (Auto-highlighted when teammate or local needs reboot) */}
+      {!outcome &&
+        snapshot.rebootVanMarkers?.map((van) => (
           <div
-            key={tag.id}
-            data-testid={`nametag-${tag.id}`}
+            key={van.id}
+            data-testid={`world-reboot-van-${van.id}`}
             className="absolute z-10 pointer-events-none"
             style={{
-              left: `${tag.xPct}%`,
-              top: `${tag.yPct}%`,
+              left: `${van.xPct}%`,
+              top: `${van.yPct}%`,
               transform: 'translate(-50%, -100%)',
             }}
           >
             <div
-              className={`rounded-md border px-2 py-0.5 text-center shadow-lg ${
-                tag.onScreen
-                  ? 'border-sky-300/70 bg-[#081433]/92'
-                  : 'border-[#FACC15]/85 bg-[#1B1707]/95'
+              className={`rounded-md border px-2 py-0.5 flex items-center gap-1 text-[10px] font-mono-tabular font-black shadow-lg whitespace-nowrap ${
+                van.urgent
+                  ? 'border-cyan-200 bg-cyan-950/95 text-cyan-200 animate-pulse'
+                  : 'border-cyan-400/75 bg-[#061A2B]/90 text-cyan-300'
               }`}
             >
-              <div className="flex items-center justify-center gap-1.5 text-[10px] font-mono-tabular font-bold text-white whitespace-nowrap">
-                {!tag.onScreen && (
-                  <span className="text-[#FACC15]">{tag.xPct < 50 ? '◀' : '▶'}</span>
-                )}
-                <span>{tag.callsign}</span>
-                <span className="text-sky-300">{tag.distance}m</span>
-              </div>
-              {tag.shieldPct > 0 && (
-                <div className="mt-0.5 h-1 w-16 mx-auto rounded-full bg-slate-800 overflow-hidden">
-                  <div className="h-full bg-[#38BDF8]" style={{ width: `${tag.shieldPct}%` }} />
-                </div>
-              )}
-              <div className="mt-0.5 h-1 w-16 mx-auto rounded-full bg-slate-800 overflow-hidden">
-                <div className="h-full bg-emerald-400" style={{ width: `${tag.hpPct}%` }} />
-              </div>
+              {!van.onScreen && <span>{van.xPct < 50 ? '◀' : '▶'}</span>}
+              <HeartPulse className="w-3 h-3" />
+              <span>{van.urgent ? 'REBOOT VAN' : 'VAN'} {van.distance}m</span>
             </div>
           </div>
         ))}
@@ -666,17 +726,48 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 Zone {snapshot.laserRadius}m
               </div>
               <div className="text-[9px] text-sky-300 truncate max-w-[96px]">
-                {snapshot.rivalName}: {snapshot.rivalDistance}m
+                {snapshot.rebootVanMarkers?.some((v) => v.urgent) ? (
+                  <span className="text-cyan-300 font-bold animate-pulse">REBOOT MARKED!</span>
+                ) : snapshot.mapPin ? (
+                  <span className="text-[#FACC15] font-bold">Pin: {snapshot.mapPin.distance}m</span>
+                ) : (
+                  <span className="text-slate-300">Click map to pin</span>
+                )}
               </div>
+              {snapshot.mapPin && onClearMapPin && (
+                <button
+                  type="button"
+                  data-testid="clear-map-pin-btn"
+                  onClick={onClearMapPin}
+                  className="text-[9px] font-bold text-[#FACC15] hover:text-white cursor-pointer"
+                >
+                  Clear Pin
+                </button>
+              )}
             </div>
 
-            {/* Live Island Radar */}
+            {/* Live Island Radar (Click to Mark Location / Right-Click to Clear) */}
             <svg
               width={phoneMode ? 88 : 112}
               height={phoneMode ? 88 : 112}
               viewBox={`0 0 ${mapSize} ${mapSize}`}
               aria-label="Fortnite Island Minimap"
-              className="rounded-lg border border-sky-300/45 bg-[#0D47A1] shrink-0"
+              data-testid="island-minimap"
+              onClick={(e) => {
+                if (!onSetMapPin) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) return;
+                const vx = ((e.clientX - rect.left) / rect.width) * mapSize;
+                const vy = ((e.clientY - rect.top) / rect.height) * mapSize;
+                const wx = (vx - mapSize / 2) / mapScale;
+                const wz = (vy - mapSize / 2) / mapScale;
+                onSetMapPin(wx, wz);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                onClearMapPin?.();
+              }}
+              className="rounded-lg border border-sky-300/45 bg-[#0D47A1] shrink-0 cursor-crosshair"
             >
               {/* Island Meadow Disc */}
               <circle cx={mapSize / 2} cy={mapSize / 2} r={mapSize * 0.44} fill="#388E3C" stroke="#EAB308" strokeWidth="1.5" />
@@ -708,18 +799,64 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 strokeWidth="1.6"
                 strokeDasharray="4 2"
               />
-              {/* Rivals */}
+              {/* Reboot Vans (Cyan square markers, pulsing ring when urgent) */}
+              {snapshot.rebootVans?.map((van, i) => {
+                const vanId = `van_${i}`;
+                const vx = toMapX(van.x);
+                const vy = toMapY(van.z);
+                const urgent = Boolean(
+                  snapshot.rebootVanMarkers?.some((m) => m.id === vanId && m.urgent),
+                );
+                return (
+                  <g key={vanId}>
+                    {urgent && (
+                      <circle
+                        cx={vx}
+                        cy={vy}
+                        r="7"
+                        fill="none"
+                        stroke="#22D3EE"
+                        strokeWidth="1.4"
+                        opacity="0.9"
+                      />
+                    )}
+                    <rect
+                      x={vx - 2.6}
+                      y={vy - 2.6}
+                      width="5.2"
+                      height="5.2"
+                      rx="1"
+                      fill={urgent ? '#22D3EE' : '#0891B2'}
+                      stroke="#FFFFFF"
+                      strokeWidth="0.7"
+                    />
+                  </g>
+                );
+              })}
+              {/* Alive Teammates Only */}
               {snapshot.minimapRivals.map((rv) => (
                 <circle
                   key={rv.id}
                   cx={toMapX(rv.x)}
                   cy={toMapY(rv.z)}
                   r="3"
-                  fill="#EF4444"
+                  fill="#34D399"
                   stroke="#FFFFFF"
-                  strokeWidth="0.8"
+                  strokeWidth="0.9"
                 />
               ))}
+              {/* Marked Map Pin */}
+              {snapshot.mapPin && (
+                <g transform={`translate(${toMapX(snapshot.mapPin.x)}, ${toMapY(snapshot.mapPin.z)})`}>
+                  <polygon
+                    points="0,-6 4.5,0 0,6 -4.5,0"
+                    fill="#FACC15"
+                    stroke="#09132B"
+                    strokeWidth="1"
+                  />
+                  <circle r="1.4" fill="#09132B" />
+                </g>
+              )}
               {/* Local Player Arrow */}
               <g transform={`translate(${pMapX}, ${pMapY}) rotate(${pArrowDeg})`}>
                 <polygon points="0,-6 4.5,5 0,2.5 -4.5,5" fill="#FACC15" stroke="#09132B" strokeWidth="1" />
@@ -1089,7 +1226,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                   snapshot.adsActive ? 'bg-[#38BDF8] text-[#09132B]' : 'bg-[#0F2357] border border-sky-400/30 text-sky-100'
                 }`}
               >
-                ADS
+                {snapshot.adsActive ? 'AIM ON' : 'AIM'}
               </button>
               <button
                 type="button"
@@ -1223,6 +1360,41 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                   </button>
                 )}
 
+                {!phoneMode && snapshot.skyPhase === 'ground' && (
+                  <button
+                    type="button"
+                    data-testid="desktop-fire-btn"
+                    tabIndex={-1}
+                    {...bindHoldButton('shoot')}
+                    title="Hold to Shoot [Q]"
+                    className="rounded-lg border border-amber-200 bg-[#FACC15] hover:bg-[#FDE047] active:bg-white px-3 py-1 text-[11px] font-mono-tabular font-black text-[#09132B] flex items-center gap-1 cursor-pointer shadow-lg transition-colors"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    FIRE [Q]
+                  </button>
+                )}
+
+                {onSetAds && !phoneMode && snapshot.skyPhase === 'ground' && (
+                  <button
+                    type="button"
+                    data-testid="desktop-aim-btn"
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSetAds(!snapshot.adsActive);
+                    }}
+                    title="Toggle Aim Down Sights [C / Right-Click]"
+                    className={`rounded-lg border px-3 py-1 text-[11px] font-mono-tabular font-black flex items-center gap-1 cursor-pointer shadow-lg transition-colors ${
+                      snapshot.adsActive
+                        ? 'border-[#FACC15] bg-sky-400 text-[#09132B]'
+                        : 'border-sky-300/75 bg-[#0C2B6B] text-white hover:border-[#FACC15] hover:text-[#FACC15]'
+                    }`}
+                  >
+                    <Crosshair className="w-3.5 h-3.5" />
+                    {snapshot.adsActive ? 'AIM ON [C]' : 'AIM [C]'}
+                  </button>
+                )}
+
                 {onTriggerEmote && !phoneMode && snapshot.skyPhase === 'ground' && (
                   <button
                     type="button"
@@ -1301,7 +1473,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                       e.currentTarget.blur();
                       pulseButton('toggleBuild');
                     }}
-                    title="Toggle Build Mode [Q / B]"
+                    title="Toggle Build Mode [B]"
                     className={`flex flex-col items-center cursor-pointer transition-transform active:scale-95 ${
                       snapshot.buildMode ? 'scale-110' : 'opacity-85 hover:opacity-100'
                     }`}
@@ -1310,7 +1482,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                     <span className={`mt-0.5 rounded px-1 py-px text-[9px] font-mono-tabular font-black leading-none ${
                       snapshot.buildMode ? 'bg-sky-300 text-[#09132B]' : 'bg-[#081433]/80 text-white'
                     }`}>
-                      Q/B
+                      B
                     </span>
                   </button>
 
@@ -1328,11 +1500,13 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                         key={piece.id}
                         type="button"
                         data-testid={`build-shape-${piece.id}`}
-                        onClick={(e) => {
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
                           e.currentTarget.blur();
                           pulseButton(piece.key);
                         }}
-                        title={`Select ${piece.id.toUpperCase()} [${piece.label}]`}
+                        title={`Auto-build ${piece.id.toUpperCase()} [${piece.label}]`}
                         className={`flex flex-col items-center cursor-pointer transition-transform active:scale-95 ${
                           selected ? 'scale-115 -translate-y-0.5' : 'opacity-90 hover:opacity-100'
                         }`}
@@ -1350,20 +1524,6 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                       </button>
                     );
                   })}
-
-                  {snapshot.buildMode && (
-                    <button
-                      type="button"
-                      data-testid="build-place-button"
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        pulseButton('build');
-                      }}
-                      className="rounded-lg bg-emerald-400 hover:bg-emerald-300 text-[#09132B] px-2 py-1 text-[10px] font-mono-tabular font-black cursor-pointer shadow"
-                    >
-                      {phoneMode ? 'SET' : 'LMB SET'}
-                    </button>
-                  )}
                 </div>
               )}
 
@@ -1459,7 +1619,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
 
         {!phoneMode && !outcome && (
           <div className="hidden sm:block text-center text-[10px] font-mono-tabular text-sky-100/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-            [WASD] Move · [RMB Hold] ADS · [Shift] Sprint · [1-6] Hotbar · [E] Revive / Reboot / Chest · [Q/B] Build · [Z] Wall · [X] Floor · [F] Stairs · [G] Cone · [LMB] Place · [V] Mat · [Y] Emote · [P] Pause
+            [WASD] Move · [Q] Fire · [C / RMB] Aim · [Shift] Sprint · [1-6] Hotbar · [E] Revive / Reboot / Chest · [B] Build · [Z] Wall · [X] Floor · [F] Stairs · [G] Cone · [V] Mat · [Y] Emote · [P] Pause
           </div>
         )}
       </div>

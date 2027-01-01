@@ -107,6 +107,8 @@ export function sanitizeLoadout(raw?: Partial<FighterLoadout> | null): FighterLo
     gliderId: raw?.gliderId ?? DEFAULT_LOADOUT.gliderId,
     backGearId: raw?.backGearId ?? DEFAULT_LOADOUT.backGearId,
     auraId: raw?.auraId ?? DEFAULT_LOADOUT.auraId,
+    kicksId: raw?.kicksId ?? DEFAULT_LOADOUT.kicksId ?? 'kicks_none',
+    cocktailId: raw?.cocktailId ?? DEFAULT_LOADOUT.cocktailId ?? 'ck_none',
     emoteId: raw?.emoteId ?? DEFAULT_LOADOUT.emoteId,
   };
 }
@@ -1067,11 +1069,12 @@ export function generateArenaLayout(
   const harvestNodes: HarvestNode[] = [];
   const gunCycle: GunId[] = [
     'rust_pistol',
+    'marksman_rifle',
     'viper_smg',
     'compact_smg',
     'foundry_shotgun',
-    'pulse_carbine',
     'marksman_rifle',
+    'pulse_carbine',
     'apex_railgun',
   ];
   const rarityCycle: RarityTier[] = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
@@ -1145,34 +1148,38 @@ export function generateArenaLayout(
     ? [
         { x: -16, z: -26, kind: 'gun', gunId: 'viper_smg', rarity: 'uncommon', amount: 40 },
         { x: 16, z: 26, kind: 'gun', gunId: 'foundry_shotgun', rarity: 'rare', amount: 30 },
-        { x: -25, z: 24, kind: 'gun', gunId: 'marksman_rifle', rarity: 'epic', amount: 25 },
+        { x: -25, z: 24, kind: 'gun', gunId: 'marksman_rifle', rarity: 'epic', amount: 30 },
+        { x: 18, z: -18, kind: 'gun', gunId: 'marksman_rifle', rarity: 'legendary', amount: 30 },
         { x: 25, z: -24, kind: 'bunker', rarity: 'rare', amount: 3 },
         { x: 0, z: -56, kind: 'gun', gunId: 'pulse_carbine', rarity: 'epic', amount: 40 },
         { x: 0, z: 56, kind: 'big_shield', rarity: 'rare', amount: 2 },
         { x: -64, z: -2, kind: 'grappler', rarity: 'epic', amount: 6 },
         { x: 64, z: 2, kind: 'mini_shield', rarity: 'uncommon', amount: 3 },
         { x: -20, z: 54, kind: 'build_pack', rarity: 'uncommon', amount: 75 },
-        { x: 20, z: -54, kind: 'ammo', rarity: 'common', amount: 30 },
+        { x: 20, z: -54, kind: 'gun', gunId: 'apex_railgun', rarity: 'mythic', amount: 36 },
       ]
     : [
         { x: -115, z: -64, kind: 'gun', gunId: 'viper_smg', rarity: 'uncommon', amount: 40 },
         { x: -108, z: -84, kind: 'mini_shield', rarity: 'uncommon', amount: 3 },
         { x: 112, z: 68, kind: 'gun', gunId: 'pulse_carbine', rarity: 'epic', amount: 40 },
         { x: 105, z: 86, kind: 'big_shield', rarity: 'rare', amount: 2 },
-        { x: -34, z: -60, kind: 'ammo', rarity: 'common', amount: 30 },
+        { x: -34, z: -60, kind: 'gun', gunId: 'marksman_rifle', rarity: 'rare', amount: 30 },
         { x: 38, z: -66, kind: 'bunker', rarity: 'rare', amount: 3 },
         { x: -46, z: 66, kind: 'grappler', rarity: 'epic', amount: 6 },
         { x: 42, z: 62, kind: 'gun', gunId: 'foundry_shotgun', rarity: 'rare', amount: 30 },
         { x: -15, z: 34, kind: 'bandage', rarity: 'common', amount: 5 },
         { x: 20, z: -32, kind: 'medkit', rarity: 'uncommon', amount: 1 },
-        { x: -46, z: -30, kind: 'gun', gunId: 'marksman_rifle', rarity: 'legendary', amount: 25 },
+        { x: -46, z: -30, kind: 'gun', gunId: 'marksman_rifle', rarity: 'legendary', amount: 30 },
+        { x: 12, z: 14, kind: 'gun', gunId: 'marksman_rifle', rarity: 'epic', amount: 30 },
         { x: 44, z: -34, kind: 'chug_splash', rarity: 'rare', amount: 2 },
-        { x: -94, z: -18, kind: 'ammo', rarity: 'common', amount: 30 },
+        { x: -94, z: -18, kind: 'gun', gunId: 'marksman_rifle', rarity: 'epic', amount: 30 },
         { x: 96, z: 22, kind: 'build_pack', rarity: 'uncommon', amount: 90 },
         { x: -6, z: -135, kind: 'gun', gunId: 'apex_railgun', rarity: 'mythic', amount: 36 },
-        { x: 8, z: 134, kind: 'gun', gunId: 'marksman_rifle', rarity: 'legendary', amount: 25 },
+        { x: 8, z: 134, kind: 'gun', gunId: 'marksman_rifle', rarity: 'legendary', amount: 30 },
         { x: -58, z: -50, kind: 'gun', gunId: 'rust_pistol', rarity: 'common', amount: 36 },
         { x: 58, z: 50, kind: 'gun', gunId: 'rust_pistol', rarity: 'uncommon', amount: 36 },
+        { x: 74, z: -48, kind: 'gun', gunId: 'marksman_rifle', rarity: 'legendary', amount: 30 },
+        { x: -78, z: 48, kind: 'gun', gunId: 'apex_railgun', rarity: 'mythic', amount: 36 },
       ];
 
   // Add golden-angle distributed loot ring for 50-player full matches so everyone can arm up cleanly
@@ -1210,11 +1217,12 @@ export function generateArenaLayout(
     }
   }
 
-  // Training Island places starter floor guns, minis, and a chest near player spawn (-62, -58)
+  // Training Island places starter floor guns (including a Sniper Rifle!), minis, and mats right near player spawn (-62, -58)
   if (training) {
     fieldCoords.push(
       { x: -54, z: -50, kind: 'gun', gunId: 'rust_pistol', rarity: 'uncommon', amount: 36 },
       { x: -50, z: -54, kind: 'gun', gunId: 'pulse_carbine', rarity: 'rare', amount: 48 },
+      { x: -56, z: -58, kind: 'gun', gunId: 'marksman_rifle', rarity: 'legendary', amount: 30 },
       { x: -56, z: -46, kind: 'mini_shield', rarity: 'uncommon', amount: 3 },
       { x: -48, z: -48, kind: 'build_pack', rarity: 'uncommon', amount: 90 },
     );

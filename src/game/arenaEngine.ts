@@ -471,6 +471,7 @@ export class Arena3DEngine {
   private spectateKind: SpectatorTargetKind = null;
   private killerId: string | null = null;
   private killerCallsign: string | null = null;
+  private mapPin: { x: number; z: number } | null = null;
 
   private hitstopTimer = 0;
   private trauma = 0;
@@ -812,12 +813,8 @@ export class Arena3DEngine {
       if (!this.paused && this.phase === 'active') {
         const local = this.getLocalFighter();
         if (local && local.skyPhase === 'ground' && !local.dbno && !local.eliminated) {
-          if (local.buildMode && !this.zeroBuildMode) {
-            this.justPressed.add('MouseBuild');
-          } else {
-            this.applyClickScreenRay(e.clientX, e.clientY);
-            this.justPressed.add('MouseShoot');
-          }
+          this.applyClickScreenRay(e.clientX, e.clientY);
+          this.justPressed.add('MouseShoot');
         }
       }
     } else if (e.button === 2 && this.pointerType === 'mouse') {
@@ -931,6 +928,7 @@ export class Arena3DEngine {
           if (k === 'setBuildWall') {
             local.buildShape = 'wall';
             local.buildMode = true;
+            this.tryBuildPiece(local);
             this.prevVirtualInput.setBuildWall = true;
             handledInstant = true;
             continue;
@@ -938,6 +936,7 @@ export class Arena3DEngine {
           if (k === 'setBuildFloor') {
             local.buildShape = 'floor';
             local.buildMode = true;
+            this.tryBuildPiece(local);
             this.prevVirtualInput.setBuildFloor = true;
             handledInstant = true;
             continue;
@@ -945,6 +944,7 @@ export class Arena3DEngine {
           if (k === 'setBuildStairs') {
             local.buildShape = 'stairs';
             local.buildMode = true;
+            this.tryBuildPiece(local);
             this.prevVirtualInput.setBuildStairs = true;
             handledInstant = true;
             continue;
@@ -952,6 +952,7 @@ export class Arena3DEngine {
           if (k === 'setBuildCone') {
             local.buildShape = 'cone';
             local.buildMode = true;
+            this.tryBuildPiece(local);
             this.prevVirtualInput.setBuildCone = true;
             handledInstant = true;
             continue;
@@ -1032,6 +1033,18 @@ export class Arena3DEngine {
     this.emitSnapshot(true);
   }
 
+  public setMapPin(x: number, z: number): void {
+    this.mapPin = { x, z };
+    soundEngine.playClick();
+    this.showBanner('LOCATION MARKED ON MAP');
+    this.emitSnapshot(true);
+  }
+
+  public clearMapPin(): void {
+    this.mapPin = null;
+    this.emitSnapshot(true);
+  }
+
   /**
    * Bright 3D Fortnite Lobby Stage: frames your equipped character cleanly on the sunny Lobby hill
    * overlooking Tilted Towers & Loot Lake.
@@ -1081,6 +1094,7 @@ export class Arena3DEngine {
     this.spectateKind = null;
     this.killerId = null;
     this.killerCallsign = null;
+    this.mapPin = null;
     this.reloadRebootsRemaining = config.mode === 'reload' ? 2 : 0;
     this.rebootTimer = 0;
     this.damagePopups = [];
@@ -2221,10 +2235,16 @@ export class Arena3DEngine {
     // Victory / Training Island Check (team-based for Duo/Trio/Squad!)
     if (this.mode === 'tutorial') {
       const trainer = this.fighters.find((f) => !f.isLocalPlayer);
-      if (trainer && trainer.hp < 25) trainer.hp = trainer.maxHp;
-      if (local && local.hp < 50) local.hp = 60;
-      if (local && local.gunId && local.reserveAmmo < 10) local.reserveAmmo = 25;
-      this.evaluateTutorialProgress();
+      if (local && local.hp < 35 && local.hp > 0) local.hp = 45;
+      if (local && local.gunId && local.reserveAmmo < 12) local.reserveAmmo = 30;
+      if (!trainer || trainer.eliminated || trainer.hp <= 0) {
+        this.tutorialDone = true;
+        this.tutorialStep = 5;
+        this.showBanner('AI TRAINER DEFEATED! TRAINING COMPLETE!');
+        this.finishMatch(local?.id ?? null);
+      } else {
+        this.evaluateTutorialProgress();
+      }
     } else {
       const aliveFighters = this.fighters.filter((f) => !f.eliminated && f.hp > 0);
       const aliveTeams = new Set(aliveFighters.map((f) => f.team));
@@ -2264,15 +2284,27 @@ export class Arena3DEngine {
 
   private respawnLocalFromRebootVan(local: SimFighter): void {
     this.reloadRebootsRemaining = Math.max(0, this.reloadRebootsRemaining - 1);
-    const rx = this.stormCenterX + (Math.random() - 0.5) * 16;
-    const rz = this.stormCenterZ + (Math.random() - 0.5) * 16;
+    const vans = this.getRebootVans();
+    const targetVan = vans[0] ?? { x: this.stormCenterX, z: this.stormCenterZ };
+    const rx = targetVan.x + (Math.random() - 0.5) * 10;
+    const rz = targetVan.z + (Math.random() - 0.5) * 10;
     const gY = getTerrainHeightAt(rx, rz, this.islandSeed, this.compact, this.arena?.layout.radius, this.arena?.layout.biome);
+    local.eliminated = false;
+    local.dbno = false;
+    local.dbnoTimer = 0;
+    local.reviveProgress = 0;
+    local.revivingByName = null;
+    local.rebootCardActive = false;
+    this.spectateTargetId = null;
+    this.spectateKind = null;
     local.x = rx;
     local.z = rz;
-    local.y = gY + 38;
+    local.y = gY + 26;
     local.vx = 0;
-    local.vy = 0;
+    local.vy = -5.0;
     local.vz = 0;
+    local.grounded = false;
+    local.fallPeakY = local.y;
     local.hp = local.maxHp;
     local.shield = 50;
     local.skyPhase = 'glider';
@@ -2280,7 +2312,9 @@ export class Arena3DEngine {
     local.stunTimer = 0;
     local.healing = false;
     local.reloading = false;
+    local.buildMode = false;
     local.rig.root.visible = true;
+    local.rig.root.position.set(local.x, local.y, local.z);
     local.rig.setGliderOpen(true);
     local.materials.wood = Math.max(local.materials.wood, 100);
     if (!local.gunId) {
@@ -2290,9 +2324,21 @@ export class Arena3DEngine {
       local.magAmmo = starterGun.magSize;
       local.reserveAmmo = starterGun.startingReserve;
       local.activeSlot = 1;
+      local.slotRefs[1] = {
+        slot: 1,
+        kind: 'gun',
+        name: starterGun.name,
+        rarity: 'common',
+        gunId: starterGun.id,
+        magAmmo: starterGun.magSize,
+        magCapacity: starterGun.magSize,
+        reserveAmmo: starterGun.startingReserve,
+      };
     }
+    this.syncEquippedFromActiveSlot(local);
     soundEngine.playGliderOpen();
     this.showBanner(`REBOOTED! (${this.reloadRebootsRemaining} REBOOTS LEFT)`);
+    this.emitSnapshot(true);
   }
 
   private getLocalAimLock(local: SimFighter, overrideYaw?: number, overridePitch?: number) {
@@ -2317,18 +2363,23 @@ export class Arena3DEngine {
     const local = this.getLocalFighter();
     if (!local || !this.config?.onSendInput) return;
 
+    let autoBuildNow = false;
     if (this.consumeAction('cycleBuild')) {
       const order: BuildShape[] = ['wall', 'floor', 'stairs', 'cone'];
       local.buildShape = order[(order.indexOf(local.buildShape) + 1) % order.length];
       this.showBanner(`BUILD PIECE: ${local.buildShape.toUpperCase()}`);
     } else if (this.consumeAction('setBuildWall')) {
       local.buildShape = 'wall';
+      autoBuildNow = true;
     } else if (this.consumeAction('setBuildFloor')) {
       local.buildShape = 'floor';
+      autoBuildNow = true;
     } else if (this.consumeAction('setBuildStairs')) {
       local.buildShape = 'stairs';
+      autoBuildNow = true;
     } else if (this.consumeAction('setBuildCone')) {
       local.buildShape = 'cone';
+      autoBuildNow = true;
     }
 
     const { moveX, moveZ } = this.readLocalMoveVector();
@@ -2339,6 +2390,7 @@ export class Arena3DEngine {
       : undefined;
 
     const holdMouseShoot = this.mouseHoldFire && this.mouseHoldDuration > 0.08;
+    const holdKeyShoot = this.keysHeld.has('KeyQ');
     const lock = this.getLocalAimLock(local, this.lastClickAimYaw ?? this.cameraYaw, this.lastClickAimPitch ?? 0);
     const sendYaw = lock ? lock.aimYaw : (this.lastClickAimYaw ?? this.cameraYaw);
     this.lastClickAimYaw = null;
@@ -2350,12 +2402,12 @@ export class Arena3DEngine {
       yaw: sendYaw,
       aimPitch: this.cameraPitch,
       jump: this.consumeAction('jump'),
-      shoot: this.consumeAction('shoot') || holdMouseShoot || this.virtualInput.shoot,
+      shoot: this.consumeAction('shoot') || holdMouseShoot || holdKeyShoot || this.virtualInput.shoot,
       reload: this.consumeAction('reload'),
       attack,
       useSlot2: this.consumeAction('slot4'),
       useSlot3: this.consumeAction('slot5') ? local.activeHeal : undefined,
-      build: this.consumeAction('build'),
+      build: autoBuildNow || this.consumeAction('build'),
       buildShape: local.buildShape,
       pickupLoot: this.consumeAction('pickupLoot') || this.consumeAction('interactChest'),
       lootPickupMode: this.lootPickupMode,
@@ -2423,7 +2475,7 @@ export class Arena3DEngine {
       case 'slide':
         return this.justPressed.has('ControlLeft') || this.justPressed.has('ControlRight') || latched('slide');
       case 'shoot':
-        return this.justPressed.has('MouseShoot') || latched('shoot');
+        return this.justPressed.has('MouseShoot') || this.justPressed.has('KeyQ') || latched('shoot');
       case 'reload':
         return this.justPressed.has('KeyR') || latched('reload');
       case 'light':
@@ -2449,9 +2501,9 @@ export class Arena3DEngine {
       case 'slot6':
         return latched('slot6');
       case 'swapHeal':
-        return this.justPressed.has('KeyC') || latched('swapHeal');
+        return latched('swapHeal');
       case 'toggleBuild':
-        return this.justPressed.has('KeyQ') || this.justPressed.has('KeyB') || latched('toggleBuild');
+        return this.justPressed.has('KeyB') || latched('toggleBuild');
       case 'build':
         return this.justPressed.has('MouseBuild') || latched('build');
       case 'cycleBuild': {
@@ -3212,7 +3264,7 @@ export class Arena3DEngine {
       soundEngine.playJump();
     }
 
-    // Toggle Build Mode [Q]
+    // Toggle Build Mode [B]
     if (this.consumeAction('toggleBuild') && !this.zeroBuildMode) {
       f.buildMode = !f.buildMode;
       if (f.buildMode) {
@@ -3239,29 +3291,27 @@ export class Arena3DEngine {
       this.selectHotbarSlot(f, 5);
     }
 
-    // Swap active heal item [C] (when standing still / slow)
-    if (this.consumeAction('swapHeal')) {
-      if (len > 0.45 && f.grounded && f.slideTimer <= 0) {
-        f.slideTimer = 0.72;
-        soundEngine.playDash();
-      } else {
-        const heals: HealItemId[] = ['mini_shield', 'big_shield', 'chug_splash', 'bandage', 'medkit'];
-        f.activeHeal = heals[(heals.indexOf(f.activeHeal) + 1) % heals.length];
-        this.showBanner(`HEAL SELECTED: ${getHealConfig(f.activeHeal).label.toUpperCase()}`);
-      }
+    // Toggle Aim Down Sights [C] (plus Right-Click Hold & on-screen AIM button)
+    if (this.justPressed.has('KeyC')) {
+      if (f.buildMode) f.buildMode = false;
+      this.adsHeld = !this.adsHeld;
+      this.emitSnapshot(true);
     }
 
-    // Primary Fire / Pickaxe Swing / Build Click
+    // Primary Fire / Pickaxe Swing ([Q] key, FIRE button, or Mouse Click — never blocked by Build Mode)
     const holdMouseShoot = this.mouseHoldFire && this.mouseHoldDuration > 0.08;
     const triggerPrimary =
       this.consumeAction('shoot') ||
       holdMouseShoot ||
+      this.keysHeld.has('KeyQ') ||
       this.virtualInput.shoot;
 
     if (triggerPrimary) {
-      if (f.buildMode && !this.zeroBuildMode) {
-        this.tryBuildPiece(f);
-      } else if (f.activeSlot === 0 || !f.gunId) {
+      if (f.buildMode) {
+        f.buildMode = false;
+        this.emitSnapshot(true);
+      }
+      if (f.activeSlot === 0 || !f.gunId) {
         f.activeSlot = 0;
         this.startMeleeAttack(f, false, true);
       } else {
@@ -3343,18 +3393,22 @@ export class Arena3DEngine {
       } else if (this.consumeAction('setBuildWall')) {
         f.buildShape = 'wall';
         f.buildMode = true;
+        this.tryBuildPiece(f);
         this.emitSnapshot(true);
       } else if (this.consumeAction('setBuildFloor')) {
         f.buildShape = 'floor';
         f.buildMode = true;
+        this.tryBuildPiece(f);
         this.emitSnapshot(true);
       } else if (this.consumeAction('setBuildStairs')) {
         f.buildShape = 'stairs';
         f.buildMode = true;
+        this.tryBuildPiece(f);
         this.emitSnapshot(true);
       } else if (this.consumeAction('setBuildCone')) {
         f.buildShape = 'cone';
         f.buildMode = true;
+        this.tryBuildPiece(f);
         this.emitSnapshot(true);
       }
 
@@ -3454,8 +3508,8 @@ export class Arena3DEngine {
 
     // Burst 3 Fortnite loot items around the chest
     const chestGuns: GunId[] = ch.rare
-      ? ['pulse_carbine', 'marksman_rifle', 'apex_railgun', 'compact_smg']
-      : ['viper_smg', 'compact_smg', 'foundry_shotgun', 'pulse_carbine'];
+      ? ['pulse_carbine', 'marksman_rifle', 'apex_railgun', 'marksman_rifle']
+      : ['viper_smg', 'compact_smg', 'foundry_shotgun', 'pulse_carbine', 'marksman_rifle'];
     const chestGun = chestGuns[Math.floor(Math.random() * chestGuns.length)];
     const chestRarity: RarityTier = ch.rare ? (Math.random() < 0.35 ? 'legendary' : 'epic') : Math.random() < 0.45 ? 'rare' : 'uncommon';
     const healChoice: LootSpawn['kind'] = ch.rare ? 'chug_splash' : Math.random() < 0.5 ? 'mini_shield' : 'big_shield';
@@ -3955,18 +4009,27 @@ export class Arena3DEngine {
     mate.eliminated = false;
     mate.dbno = false;
     mate.dbnoTimer = 0;
+    mate.reviveProgress = 0;
+    mate.revivingByName = null;
     mate.rebootCardActive = false;
     mate.hp = mate.maxHp;
     mate.shield = 25;
     mate.x = vx + (Math.random() - 0.5) * 6;
     mate.z = vz + (Math.random() - 0.5) * 6;
-    mate.y = gY + 34;
+    mate.y = gY + 24;
     mate.vx = 0;
-    mate.vy = 0;
+    mate.vy = -5.0;
     mate.vz = 0;
+    mate.grounded = false;
+    mate.fallPeakY = mate.y;
     mate.skyPhase = 'glider';
     mate.pose = 'glider';
+    mate.stunTimer = 0;
+    mate.healing = false;
+    mate.reloading = false;
+    mate.buildMode = false;
     mate.rig.root.visible = true;
+    mate.rig.root.position.set(mate.x, mate.y, mate.z);
     mate.rig.setGliderOpen(true);
     if (!mate.gunId) {
       const starterGun = getGunDef('rust_pistol');
@@ -3975,7 +4038,18 @@ export class Arena3DEngine {
       mate.magAmmo = starterGun.magSize;
       mate.reserveAmmo = starterGun.startingReserve;
       mate.activeSlot = 1;
+      mate.slotRefs[1] = {
+        slot: 1,
+        kind: 'gun',
+        name: starterGun.name,
+        rarity: 'common',
+        gunId: starterGun.id,
+        magAmmo: starterGun.magSize,
+        magCapacity: starterGun.magSize,
+        reserveAmmo: starterGun.startingReserve,
+      };
     }
+    this.syncEquippedFromActiveSlot(mate);
     if (mate.isLocalPlayer) {
       this.spectateTargetId = null;
       this.spectateKind = null;
@@ -3987,6 +4061,7 @@ export class Arena3DEngine {
       soundEngine.playCountdown(true);
     }
     this.spawnSparks(vx, gY + 2.5, vz, '#38BDF8', 24);
+    this.emitSnapshot(true);
   }
 
   private eliminateFighter(
@@ -5356,15 +5431,15 @@ export class Arena3DEngine {
 
   private projectOpponentTags(local: SimFighter | undefined): NametagProjection[] {
     if (!local || this.mode === 'exhibition') return [];
-    // Rank alive opponents by distance and cap floating HUD tags to nearest 6 so 50-player HUD stays clean & fast
-    const nearest = this.fighters
-      .filter((f) => f.id !== local.id && f.hp > 0 && f.skyPhase !== 'bus')
+    // Only display teammate nametags — NEVER leak enemy nametags!
+    const mates = this.fighters
+      .filter((f) => f.id !== local.id && f.team === local.team && f.hp > 0 && !f.eliminated && f.skyPhase !== 'bus')
       .map((f) => ({ f, dist: Math.hypot(f.x - local.x, f.z - local.z) }))
       .sort((a, b) => a.dist - b.dist)
-      .slice(0, 6);
+      .slice(0, 4);
 
     const tags: NametagProjection[] = [];
-    for (const entry of nearest) {
+    for (const entry of mates) {
       const f = entry.f;
       const dist = Math.round(entry.dist);
       _projVec.set(f.x, f.y + 2.35, f.z);
@@ -5396,9 +5471,34 @@ export class Arena3DEngine {
         hpPct: Math.max(0, Math.min(100, Math.round((f.hp / Math.max(1, f.maxHp)) * 100))),
         shieldPct: Math.max(0, Math.min(100, Math.round((f.shield / Math.max(1, f.maxShield)) * 100))),
         gunName: f.gunId ? getGunDef(f.gunId).name : 'Pickaxe',
+        isTeammate: true,
       });
     }
     return tags;
+  }
+
+  private projectWorldMarker(wx: number, wy: number, wz: number): { xPct: number; yPct: number; onScreen: boolean } {
+    _projVec.set(wx, wy, wz);
+    _projVec.project(this.camera);
+    const inFront = _projVec.z <= 1;
+    let nx = _projVec.x;
+    let ny = _projVec.y;
+    if (!inFront) {
+      nx = -nx;
+      ny = -Math.abs(ny);
+    }
+    const onScreen = inFront && Math.abs(nx) <= 0.9 && ny >= -0.62 && ny <= 0.72;
+    const clampedX = Math.max(-0.88, Math.min(0.88, nx));
+    const clampedY = !inFront
+      ? -0.52
+      : onScreen
+      ? Math.max(-0.62, Math.min(0.72, ny))
+      : Math.max(-0.52, Math.min(0.56, ny));
+    return {
+      xPct: (clampedX * 0.5 + 0.5) * 100,
+      yPct: (-clampedY * 0.5 + 0.5) * 100,
+      onScreen,
+    };
   }
 
   private projectDamagePopups(): FloatingDamageEvent[] {
@@ -5622,8 +5722,8 @@ export class Arena3DEngine {
       playerYaw: this.cameraYaw,
       islandRadius: this.arena?.layout.radius ?? 185,
       minimapRivals: this.fighters
-        .filter((f) => f.id !== local?.id && f.hp > 0)
-        .map((f) => ({ id: f.id, x: f.x, z: f.z, isEnemy: true })),
+        .filter((f) => local && f.id !== local.id && f.team === local.team && f.hp > 0 && !f.eliminated)
+        .map((f) => ({ id: f.id, x: f.x, z: f.z, isEnemy: false })),
       rivalName: rival?.callsign ?? 'RIVAL',
       rivalLevel: rival?.accountLevel ?? 1,
       rivalHp: Math.max(0, Math.round(rival?.hp ?? 0)),
@@ -5704,6 +5804,47 @@ export class Arena3DEngine {
       })(),
       killerId: this.killerId,
       killerCallsign: this.killerCallsign,
+      mapPin: (() => {
+        if (!this.mapPin || !local) return null;
+        const gY = getTerrainHeightAt(this.mapPin.x, this.mapPin.z, this.islandSeed, this.compact, this.arena?.layout.radius, this.arena?.layout.biome);
+        const proj = this.projectWorldMarker(this.mapPin.x, gY + 3.2, this.mapPin.z);
+        return {
+          x: this.mapPin.x,
+          z: this.mapPin.z,
+          xPct: proj.xPct,
+          yPct: proj.yPct,
+          onScreen: proj.onScreen,
+          distance: Math.round(Math.hypot(this.mapPin.x - local.x, this.mapPin.z - local.z)),
+        };
+      })(),
+      rebootVans: this.getRebootVans(),
+      rebootVanMarkers: (() => {
+        if (!local) return [];
+        const hasDeadWithCard = this.fighters.some(
+          (f) => f.team === local.team && f.eliminated && f.rebootCardActive,
+        );
+        const urgent = hasDeadWithCard || (this.mode === 'reload' && local.eliminated && this.reloadRebootsRemaining > 0);
+        const vans = this.getRebootVans();
+        if (!urgent || vans.length === 0) return [];
+        return vans
+          .map((v, i) => {
+            const gY = getTerrainHeightAt(v.x, v.z, this.islandSeed, this.compact, this.arena?.layout.radius, this.arena?.layout.biome);
+            const dist = Math.round(Math.hypot(v.x - local.x, v.z - local.z));
+            const proj = this.projectWorldMarker(v.x, gY + 3.8, v.z);
+            return {
+              id: `van_${i}`,
+              x: v.x,
+              z: v.z,
+              xPct: proj.xPct,
+              yPct: proj.yPct,
+              onScreen: proj.onScreen,
+              distance: dist,
+              urgent: true,
+            };
+          })
+          .sort((a, b) => a.distance - b.distance)
+          .slice(0, 1);
+      })(),
     });
   }
 

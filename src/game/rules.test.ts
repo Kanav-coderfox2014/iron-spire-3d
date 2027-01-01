@@ -60,9 +60,12 @@ import {
   BATTLE_PASS_TIERS,
   BOT_SKIN_POOL,
   createInitialProfile,
+  EMOTES,
+  getBattlePassItemIds,
   getMonthlyBattlePassSeason,
   GLIDERS,
   GUN_CATALOG,
+  LOCKER_EXTRAS,
   PICKAXES,
   SHADOW_PLAYER_HANDLES,
   SKIN_CATALOG,
@@ -460,6 +463,8 @@ test('50-player royale gives every player a unique name and diverse bot skins', 
     gliderId: 'gl_gold_sovereign' as const,
     backGearId: 'bg_cape_shroud' as const,
     auraId: 'aura_sovereign' as const,
+    kicksId: 'kicks_none' as const,
+    cocktailId: 'ck_none' as const,
     emoteId: 'em_floss' as const,
   };
   const parts = createRoyaleParticipants({
@@ -788,3 +793,56 @@ test('createRoyaleParticipants supports Solo, Duo, Trio, Squad, Fill/No Fill, an
   assert.equal(sanitizedSquad.filter((p) => p.team === 1).length, 4);
   assert.ok(sanitizedSquad.some((p) => p.id === 'friend_1' && p.team === 1));
 });
+
+test('Shop catalog is huge, includes kicks/auras/cocktails, and has zero Battle Pass overlap', () => {
+  const bpIds = getBattlePassItemIds();
+  assert.ok(bpIds.size > 0, 'Battle Pass IDs should not be empty');
+
+  const allShopCandidates = [
+    ...SKIN_CATALOG.map((s) => ({ id: s.id, price: s.vbucksPrice })),
+    ...PICKAXES.map((p) => ({ id: p.id, price: p.vbucksPrice })),
+    ...GLIDERS.map((g) => ({ id: g.id, price: g.vbucksPrice })),
+    ...EMOTES.map((e) => ({ id: e.id, price: e.vbucksPrice })),
+    ...LOCKER_EXTRAS.map((x) => ({ id: x.id, price: x.vbucksPrice })),
+  ];
+  const shopItems = allShopCandidates.filter((it) => it.price > 0 && !bpIds.has(it.id));
+
+  assert.ok(shopItems.length >= 45, `Expected huge shop (45+ items), got ${shopItems.length}`);
+  assert.ok(shopItems.every((it) => !bpIds.has(it.id)), 'Shop items must never overlap Battle Pass IDs');
+
+  const shopSkins = SKIN_CATALOG.filter((s) => s.vbucksPrice > 0 && !bpIds.has(s.id));
+  assert.ok(shopSkins.length >= 18, `Expected at least 18 Shop-exclusive skins, got ${shopSkins.length}`);
+
+  const kicks = LOCKER_EXTRAS.filter((x) => x.category === 'kicks' && x.vbucksPrice > 0);
+  const auras = LOCKER_EXTRAS.filter((x) => x.category === 'aura' && x.vbucksPrice > 0);
+  const cocktails = LOCKER_EXTRAS.filter((x) => x.category === 'cocktail' && x.vbucksPrice > 0);
+  assert.ok(kicks.length >= 6, 'Expected at least 6 paid kicks');
+  assert.ok(auras.length >= 6, 'Expected at least 6 paid auras');
+  assert.ok(cocktails.length >= 6, 'Expected at least 6 paid cocktails');
+
+  const loadout = sanitizeLoadout({
+    skinId: 'jonesy_default',
+    pickaxeId: 'px_default',
+    gliderId: 'gl_blue_cruiser',
+    backGearId: 'bg_none',
+    auraId: auras[0].id,
+    kicksId: kicks[0].id,
+    cocktailId: cocktails[0].id,
+    emoteId: 'em_takel',
+  });
+  assert.equal(loadout.kicksId, kicks[0].id);
+  assert.equal(loadout.cocktailId, cocktails[0].id);
+});
+
+test('Compact and full islands spawn multiple Sniper Rifles', () => {
+  const isSniper = (id?: string) => id === 'marksman_rifle' || id === 'apex_railgun';
+
+  const compactArena = generateArenaLayout(1, { compact: true });
+  const compactSnipers = compactArena.lootSpawns.filter((l) => l.kind === 'gun' && isSniper(l.gunId));
+  assert.ok(compactSnipers.length >= 2, `Expected >=2 snipers on compact island, got ${compactSnipers.length}`);
+
+  const fullArena = generateArenaLayout(2, { compact: false });
+  const fullSnipers = fullArena.lootSpawns.filter((l) => l.kind === 'gun' && isSniper(l.gunId));
+  assert.ok(fullSnipers.length >= 6, `Expected >=6 snipers on full island, got ${fullSnipers.length}`);
+});
+

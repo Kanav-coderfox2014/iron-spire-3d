@@ -1397,6 +1397,8 @@ export default function App() {
           onCycleMaterial={() => engineRef.current?.cycleBuildMaterial()}
           onEndMatchEarly={() => engineRef.current?.endMatchEarly()}
           onSetAds={(held) => engineRef.current?.setAdsHeld(held)}
+          onSetMapPin={(x, z) => engineRef.current?.setMapPin(x, z)}
+          onClearMapPin={() => engineRef.current?.clearMapPin()}
           onTriggerEmote={(emoteId) => engineRef.current?.triggerLobbyEmote(emoteId)}
           friendAddedInMatch={friendAddedInMatch}
           onVirtualInput={handleVirtualInput}
@@ -1492,6 +1494,12 @@ export default function App() {
           }
           onEquipAura={(auraId) =>
             setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, auraId } }))
+          }
+          onEquipKicks={(kicksId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, kicksId } }))
+          }
+          onEquipCocktail={(cocktailId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, cocktailId } }))
           }
           onEquipEmote={(emoteId) =>
             setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, emoteId } }))

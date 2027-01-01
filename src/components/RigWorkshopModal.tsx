@@ -1,19 +1,24 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Backpack,
   Check,
+  Footprints,
   Gift,
+  GlassWater,
   Heart,
   Lock,
   Plus,
   Search,
   ShoppingBag,
   SlidersHorizontal,
+  Smile,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   EMOTES,
+  getBattlePassItemIds,
   GLIDERS,
   LOCKER_EXTRAS,
   PICKAXES,
@@ -34,7 +39,17 @@ import { FighterAvatar } from './FighterAvatar';
 import { FighterPreview3D } from './FighterPreview3D';
 
 export type LockerShopTab = 'outfits' | 'gear' | 'extras' | 'shop';
-type LockerSubTab = 'outfit' | 'backbling' | 'pickaxe' | 'glider' | 'emote' | 'shop';
+type LockerSubTab =
+  | 'outfit'
+  | 'backbling'
+  | 'pickaxe'
+  | 'glider'
+  | 'kicks'
+  | 'aura'
+  | 'cocktail'
+  | 'emote'
+  | 'shop';
+type ShopCategoryFilter = 'all' | Exclude<LockerSubTab, 'shop'>;
 type SortMode = 'rarity' | 'name' | 'owned';
 
 interface RigWorkshopModalProps {
@@ -47,6 +62,8 @@ interface RigWorkshopModalProps {
   onEquipGlider: (gliderId: GliderId) => void;
   onEquipBackGear: (backGearId: string) => void;
   onEquipAura: (auraId: string) => void;
+  onEquipKicks?: (kicksId: string) => void;
+  onEquipCocktail?: (cocktailId: string) => void;
   onEquipEmote: (emoteId: EmoteId) => void;
   onBuyItem: (itemId: string, price: number) => void;
   onSendGiftCart: (
@@ -59,7 +76,7 @@ interface RigWorkshopModalProps {
 interface LockerTile {
   id: string;
   name: string;
-  kind: Exclude<LockerSubTab, 'shop'> | 'contrail';
+  kind: Exclude<LockerSubTab, 'shop'>;
   rarity: RarityTier;
   price: number;
   passTier?: number;
@@ -108,12 +125,15 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
   onEquipGlider,
   onEquipBackGear,
   onEquipAura,
+  onEquipKicks,
+  onEquipCocktail,
   onEquipEmote,
   onBuyItem,
   onSendGiftCart,
   onClose,
 }) => {
   const [subTab, setSubTab] = useState<LockerSubTab>(() => mapInitialTab(initialTab));
+  const [shopFilter, setShopFilter] = useState<ShopCategoryFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOpen, setSortOpen] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>('rarity');
@@ -163,6 +183,8 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
     setFavorites((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const bpIds = useMemo(() => getBattlePassItemIds(), []);
+
   const allCatalogTiles = useMemo<Record<Exclude<LockerSubTab, 'shop'>, LockerTile[]>>(() => {
     const outfit: LockerTile[] = SKIN_CATALOG.map((s) => ({
       id: s.id,
@@ -174,20 +196,57 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
       accent: s.accent,
       secondary: s.primary,
       desc: s.desc,
-      setLabel: s.passTier ? `Battle Pass Tier ${s.passTier}` : 'Original Recruit',
+      setLabel: bpIds.has(s.id)
+        ? `Battle Pass Exclusive${s.passTier ? ` · Tier ${s.passTier}` : ''}`
+        : s.vbucksPrice > 0
+        ? 'Item Shop Series'
+        : 'Original Recruit',
       categoryLabel: 'OUTFIT',
       skinId: s.id,
     }));
-    const backbling: LockerTile[] = LOCKER_EXTRAS.map((e) => ({
+    const backbling: LockerTile[] = LOCKER_EXTRAS.filter((e) => e.category === 'backgear').map((e) => ({
       id: e.id,
       name: e.name,
-      kind: e.category === 'backgear' ? 'backbling' : 'contrail',
+      kind: 'backbling',
       rarity: e.rarity,
       price: e.vbucksPrice,
       accent: e.color,
       desc: e.desc,
-      setLabel: e.category === 'backgear' ? 'Back Bling' : 'Skydive Contrail',
-      categoryLabel: e.category === 'backgear' ? 'BACK BLING' : 'CONTRAIL',
+      setLabel: bpIds.has(e.id) ? 'Battle Pass Back Bling' : 'Back Bling',
+      categoryLabel: 'BACK BLING',
+    }));
+    const aura: LockerTile[] = LOCKER_EXTRAS.filter((e) => e.category === 'aura').map((e) => ({
+      id: e.id,
+      name: e.name,
+      kind: 'aura',
+      rarity: e.rarity,
+      price: e.vbucksPrice,
+      accent: e.color,
+      desc: e.desc,
+      setLabel: bpIds.has(e.id) ? 'Battle Pass Aura' : 'Aura & Contrail',
+      categoryLabel: 'AURA',
+    }));
+    const kicks: LockerTile[] = LOCKER_EXTRAS.filter((e) => e.category === 'kicks').map((e) => ({
+      id: e.id,
+      name: e.name,
+      kind: 'kicks',
+      rarity: e.rarity,
+      price: e.vbucksPrice,
+      accent: e.color,
+      desc: e.desc,
+      setLabel: 'Sneakers / Kicks',
+      categoryLabel: 'KICKS',
+    }));
+    const cocktail: LockerTile[] = LOCKER_EXTRAS.filter((e) => e.category === 'cocktail').map((e) => ({
+      id: e.id,
+      name: e.name,
+      kind: 'cocktail',
+      rarity: e.rarity,
+      price: e.vbucksPrice,
+      accent: e.color,
+      desc: e.desc,
+      setLabel: 'Lobby Drink / Cocktail',
+      categoryLabel: 'COCKTAIL',
     }));
     const pickaxe: LockerTile[] = PICKAXES.map((p) => ({
       id: p.id,
@@ -198,7 +257,7 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
       accent: p.headColor,
       secondary: p.accentColor,
       desc: p.desc,
-      setLabel: 'Harvesting Tool',
+      setLabel: bpIds.has(p.id) ? 'Battle Pass Pickaxe' : 'Harvesting Tool',
       categoryLabel: 'PICKAXE',
     }));
     const glider: LockerTile[] = GLIDERS.map((g) => ({
@@ -210,7 +269,7 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
       accent: g.wingColor,
       secondary: g.trimColor,
       desc: g.desc,
-      setLabel: 'Glider Sail',
+      setLabel: bpIds.has(g.id) ? 'Battle Pass Glider' : 'Glider Sail',
       categoryLabel: 'GLIDER',
     }));
     const emote: LockerTile[] = EMOTES.map((em) => ({
@@ -222,29 +281,43 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
       accent: '#FACC15',
       secondary: '#38BDF8',
       desc: em.desc,
-      setLabel: 'Lobby & Victory Emote',
+      setLabel: bpIds.has(em.id) ? 'Battle Pass Emote' : 'Lobby & Victory Emote',
       categoryLabel: 'EMOTE',
     }));
-    return { outfit, backbling, pickaxe, glider, emote };
-  }, []);
+    return { outfit, backbling, pickaxe, glider, kicks, aura, cocktail, emote };
+  }, [bpIds]);
 
+  // Strictly exclude all Battle Pass items so Item Shop only sells Shop-exclusive cosmetics
   const shopTiles = useMemo<LockerTile[]>(() => {
     return [
       ...allCatalogTiles.outfit,
+      ...allCatalogTiles.kicks,
+      ...allCatalogTiles.aura,
+      ...allCatalogTiles.cocktail,
       ...allCatalogTiles.pickaxe,
       ...allCatalogTiles.glider,
       ...allCatalogTiles.backbling,
       ...allCatalogTiles.emote,
-    ].filter((t) => t.price > 0);
-  }, [allCatalogTiles]);
+    ].filter((t) => t.price > 0 && !bpIds.has(t.id));
+  }, [allCatalogTiles, bpIds]);
 
-  const activeRawList = subTab === 'shop' ? shopTiles : allCatalogTiles[subTab];
+  const activeRawList = useMemo(() => {
+    if (subTab === 'shop') {
+      return shopFilter === 'all' ? shopTiles : shopTiles.filter((t) => t.kind === shopFilter);
+    }
+    return allCatalogTiles[subTab];
+  }, [subTab, shopFilter, shopTiles, allCatalogTiles]);
 
   const filteredTiles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = activeRawList.filter((item) => {
       if (ownedOnly && !unlockedSet.has(item.id)) return false;
-      if (q && !item.name.toLowerCase().includes(q) && !item.rarity.toLowerCase().includes(q)) {
+      if (
+        q &&
+        !item.name.toLowerCase().includes(q) &&
+        !item.rarity.toLowerCase().includes(q) &&
+        !item.categoryLabel.toLowerCase().includes(q)
+      ) {
         return false;
       }
       return true;
@@ -280,8 +353,12 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
       base.gliderId = inspectedItem.id as GliderId;
     } else if (inspectedItem.kind === 'backbling') {
       base.backGearId = inspectedItem.id;
-    } else if (inspectedItem.kind === 'contrail') {
+    } else if (inspectedItem.kind === 'aura') {
       base.auraId = inspectedItem.id;
+    } else if (inspectedItem.kind === 'kicks') {
+      base.kicksId = inspectedItem.id;
+    } else if (inspectedItem.kind === 'cocktail') {
+      base.cocktailId = inspectedItem.id;
     } else if (inspectedItem.kind === 'emote') {
       base.emoteId = inspectedItem.id as EmoteId;
     }
@@ -293,7 +370,9 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
     if (item.kind === 'pickaxe') return profile.loadout.pickaxeId === item.id;
     if (item.kind === 'glider') return profile.loadout.gliderId === item.id;
     if (item.kind === 'backbling') return profile.loadout.backGearId === item.id;
-    if (item.kind === 'contrail') return profile.loadout.auraId === item.id;
+    if (item.kind === 'aura') return profile.loadout.auraId === item.id;
+    if (item.kind === 'kicks') return (profile.loadout.kicksId ?? 'kicks_none') === item.id;
+    if (item.kind === 'cocktail') return (profile.loadout.cocktailId ?? 'ck_none') === item.id;
     if (item.kind === 'emote') return profile.loadout.emoteId === item.id;
     return false;
   };
@@ -307,7 +386,9 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
       setPreviewPose('glider');
       onEquipGlider(item.id as GliderId);
     } else if (item.kind === 'backbling') onEquipBackGear(item.id);
-    else if (item.kind === 'contrail') onEquipAura(item.id);
+    else if (item.kind === 'aura') onEquipAura(item.id);
+    else if (item.kind === 'kicks') onEquipKicks?.(item.id);
+    else if (item.kind === 'cocktail') onEquipCocktail?.(item.id);
     else if (item.kind === 'emote') {
       setPreviewPose('emote');
       onEquipEmote(item.id as EmoteId);
@@ -321,7 +402,9 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
       pickaxe: 'Pickaxe',
       glider: 'Glider',
       backbling: 'Back Bling',
-      contrail: 'Contrail',
+      aura: 'Aura',
+      kicks: 'Kicks',
+      cocktail: 'Cocktail',
       emote: 'Emote',
     };
     setGiftCart((prev) =>
@@ -358,6 +441,9 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
     backbling: 'BACK BLING',
     pickaxe: 'PICKAXE',
     glider: 'GLIDER',
+    kicks: 'KICKS',
+    aura: 'AURAS',
+    cocktail: 'COCKTAILS',
     emote: 'EMOTES',
     shop: 'ITEM SHOP',
   };
@@ -367,8 +453,23 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
     { id: 'backbling', label: 'BACK BLING' },
     { id: 'pickaxe', label: 'PICKAXE' },
     { id: 'glider', label: 'GLIDER' },
+    { id: 'kicks', label: 'KICKS' },
+    { id: 'aura', label: 'AURAS' },
+    { id: 'cocktail', label: 'COCKTAILS' },
     { id: 'emote', label: 'EMOTES' },
     { id: 'shop', label: 'SHOP' },
+  ];
+
+  const shopFilterChips: Array<{ id: ShopCategoryFilter; label: string }> = [
+    { id: 'all', label: 'ALL' },
+    { id: 'outfit', label: 'OUTFITS' },
+    { id: 'kicks', label: 'KICKS' },
+    { id: 'aura', label: 'AURAS' },
+    { id: 'cocktail', label: 'COCKTAILS' },
+    { id: 'pickaxe', label: 'PICKAXES' },
+    { id: 'glider', label: 'GLIDERS' },
+    { id: 'backbling', label: 'BACK BLING' },
+    { id: 'emote', label: 'EMOTES' },
   ];
 
   const handleSwitchTab = (next: LockerSubTab) => {
@@ -386,11 +487,21 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
     } else if (next === 'backbling') {
       setPreviewPose('idle');
       setSelectedId(profile.loadout.backGearId);
+    } else if (next === 'aura') {
+      setPreviewPose('idle');
+      setSelectedId(profile.loadout.auraId);
+    } else if (next === 'kicks') {
+      setPreviewPose('idle');
+      setSelectedId(profile.loadout.kicksId ?? 'kicks_none');
+    } else if (next === 'cocktail') {
+      setPreviewPose('idle');
+      setSelectedId(profile.loadout.cocktailId ?? 'ck_none');
     } else if (next === 'outfit') {
       setPreviewPose('idle');
       setSelectedId(profile.loadout.skinId);
     } else {
       setPreviewPose('idle');
+      setShopFilter('all');
       setSelectedId(shopTiles[0]?.id ?? profile.loadout.skinId);
     }
   };
@@ -689,9 +800,39 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
               </div>
             )}
 
+            {/* Shop Category Filter Chips + Total Item Count (Zero Battle Pass Overlap) */}
+            {subTab === 'shop' && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5" data-testid="shop-category-chips">
+                {shopFilterChips.map((chip) => {
+                  const active = shopFilter === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      data-testid={`shop-chip-${chip.id}`}
+                      onClick={() => setShopFilter(chip.id)}
+                      className={`rounded-full px-2.5 py-1 text-[10px] font-display font-black uppercase tracking-wider cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#FACC15] text-[#04245C] shadow'
+                          : 'bg-[#031B4B]/70 border border-white/15 text-sky-100 hover:border-white/50'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+                <span
+                  data-testid="shop-item-count"
+                  className="ml-auto rounded-full bg-black/40 border border-white/15 px-2.5 py-0.5 text-[10px] font-mono-tabular font-bold text-[#FACC15]"
+                >
+                  {filteredTiles.length} ITEMS
+                </span>
+              </div>
+            )}
+
             {/* Shop Gift Recipient Bar (only in SHOP tab) */}
             {subTab === 'shop' && (
-              <div className="mt-2.5 rounded-xl bg-[#031B4B]/80 border border-white/20 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="mt-2 rounded-xl bg-[#031B4B]/80 border border-white/20 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2">
                   <ShoppingBag className="w-4 h-4 text-[#FACC15]" />
                   <span className="text-sky-100 font-semibold">Gift To:</span>
@@ -780,12 +921,37 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
                           />
                         </div>
                       ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center">
-                          <Sparkles
-                            className="w-8 h-8 drop-shadow"
-                            style={{ color: item.accent === '#111827' ? '#FFFFFF' : item.accent }}
-                          />
-                          <span className="mt-1 text-[10px] font-display font-black uppercase leading-tight text-white drop-shadow line-clamp-2">
+                        <div className="w-full h-full flex flex-col items-center justify-center p-2 pb-5 text-center relative">
+                          <span className="absolute top-1.5 left-1.5 rounded bg-black/45 px-1 py-0.5 text-[7px] font-mono-tabular font-bold uppercase tracking-wider text-white">
+                            {item.categoryLabel}
+                          </span>
+                          {item.kind === 'kicks' ? (
+                            <Footprints
+                              className="w-8 h-8 drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
+                              style={{ color: item.accent === '#111827' ? '#FFFFFF' : item.accent }}
+                            />
+                          ) : item.kind === 'cocktail' ? (
+                            <GlassWater
+                              className="w-8 h-8 drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
+                              style={{ color: item.accent === '#111827' ? '#FFFFFF' : item.accent }}
+                            />
+                          ) : item.kind === 'backbling' ? (
+                            <Backpack
+                              className="w-8 h-8 drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
+                              style={{ color: item.accent === '#111827' ? '#FFFFFF' : item.accent }}
+                            />
+                          ) : item.kind === 'emote' ? (
+                            <Smile
+                              className="w-8 h-8 drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
+                              style={{ color: item.accent === '#111827' ? '#FFFFFF' : item.accent }}
+                            />
+                          ) : (
+                            <Sparkles
+                              className="w-8 h-8 drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
+                              style={{ color: item.accent === '#111827' ? '#FFFFFF' : item.accent }}
+                            />
+                          )}
+                          <span className="mt-1 rounded bg-black/40 px-1 py-0.5 text-[9px] font-display font-black uppercase leading-tight text-white drop-shadow line-clamp-2">
                             {item.name}
                           </span>
                         </div>

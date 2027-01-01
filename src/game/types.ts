@@ -34,7 +34,25 @@ export type SkinId =
   | 'azure_mystic'
   | 'stw_commando'
   | 'citadel_warden'
-  | 'constructor_penny';
+  | 'constructor_penny'
+  | 'shop_renegade'
+  | 'shop_aura'
+  | 'shop_crystal'
+  | 'shop_sparkplug'
+  | 'shop_siren'
+  | 'shop_ruby'
+  | 'shop_fishstick'
+  | 'shop_meowscles'
+  | 'shop_bushranger'
+  | 'shop_skull_trooper'
+  | 'shop_ghoul_trooper'
+  | 'shop_catalyst'
+  | 'shop_red_knight'
+  | 'shop_cuddle_team'
+  | 'shop_raptor'
+  | 'shop_ice_king'
+  | 'shop_dark_bomber'
+  | 'shop_slurp_leviathan';
 
 export type PickaxeId =
   | 'px_default'
@@ -43,7 +61,13 @@ export type PickaxeId =
   | 'px_gold_crow'
   | 'px_rift_edge'
   | 'px_tech_hammer'
-  | 'px_ninja_katana';
+  | 'px_ninja_katana'
+  | 'px_star_wand'
+  | 'px_candy_axe'
+  | 'px_lev_axe'
+  | 'px_minty_axe'
+  | 'px_harley_hitter'
+  | 'px_ice_breaker';
 
 export type GliderId =
   | 'gl_blue_cruiser'
@@ -52,9 +76,27 @@ export type GliderId =
   | 'gl_gold_sovereign'
   | 'gl_comet_rider'
   | 'gl_crimson_jet'
-  | 'gl_citadel_sail';
+  | 'gl_citadel_sail'
+  | 'gl_frost_wing'
+  | 'gl_coral_cruiser'
+  | 'gl_neon_manta'
+  | 'gl_slurp_blimp'
+  | 'gl_shadow_dragon'
+  | 'gl_sakura_petal';
 
-export type EmoteId = 'em_boogie' | 'em_floss' | 'em_takel' | 'em_salute' | 'em_hero_pose' | 'em_blade_stance';
+export type EmoteId =
+  | 'em_boogie'
+  | 'em_floss'
+  | 'em_takel'
+  | 'em_salute'
+  | 'em_hero_pose'
+  | 'em_blade_stance'
+  | 'em_griddy'
+  | 'em_renegade'
+  | 'em_orange_justice'
+  | 'em_slurp_toast'
+  | 'em_victory_wave'
+  | 'em_disco_fever';
 
 export interface CombatHeuristics {
   aggression: number;
@@ -76,6 +118,8 @@ export interface FighterLoadout {
   gliderId: GliderId;
   backGearId: string;
   auraId: string;
+  kicksId?: string;
+  cocktailId?: string;
   emoteId: EmoteId;
 }
 
@@ -189,7 +233,7 @@ export interface MonthlyBattlePassSeason {
 export interface CosmeticItemDef {
   id: string;
   name: string;
-  category: 'backgear' | 'aura';
+  category: 'backgear' | 'aura' | 'kicks' | 'cocktail';
   vbucksPrice: number;
   rarity: RarityTier;
   color: string;
@@ -402,6 +446,27 @@ export interface NametagProjection {
   hpPct: number;
   shieldPct: number;
   gunName: string;
+  isTeammate?: boolean;
+}
+
+export interface MapPinSnapshot {
+  x: number;
+  z: number;
+  xPct: number;
+  yPct: number;
+  onScreen: boolean;
+  distance: number;
+}
+
+export interface RebootVanMarker {
+  id: string;
+  x: number;
+  z: number;
+  xPct: number;
+  yPct: number;
+  onScreen: boolean;
+  distance: number;
+  urgent: boolean;
 }
 
 export interface FloatingDamageEvent {
@@ -559,6 +624,9 @@ export interface CombatSnapshot {
   spectating?: SpectatingState | null;
   killerId?: string | null;
   killerCallsign?: string | null;
+  mapPin?: MapPinSnapshot | null;
+  rebootVans?: ReadonlyArray<{ x: number; z: number }>;
+  rebootVanMarkers?: RebootVanMarker[];
 }
 
 export type TeamMode = 'solo' | 'duo' | 'trio' | 'squad';
