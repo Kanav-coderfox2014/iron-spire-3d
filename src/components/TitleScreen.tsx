@@ -110,7 +110,7 @@ const DISCOVER_MODES: Array<{
     titleLine2: 'ROYALE',
     label: 'Build',
     subtitle: 'Emerald Island · Battle Bus drop, loot guns & build cover',
-    badge: '50 Players · Emerald Island',
+    badge: 'Up to 100 Players · Emerald Island',
     accent: 'from-[#1D4ED8] to-[#0E245E]',
   },
   {
@@ -119,7 +119,7 @@ const DISCOVER_MODES: Array<{
     titleLine2: 'BUILD',
     label: 'Zero Build',
     subtitle: 'Sunburst Mesa · Desert dunes, oasis lagoon & pure gunplay',
-    badge: '50 Players · Sunburst Mesa',
+    badge: 'Up to 100 Players · Sunburst Mesa',
     accent: 'from-[#B45309] to-[#451A03]',
   },
   {
@@ -128,7 +128,7 @@ const DISCOVER_MODES: Array<{
     titleLine2: 'ROYALE',
     label: 'Reload',
     subtitle: 'Neon Slurp District · Cyber twilight skyline & 2 Reboots',
-    badge: '50 Players · Neon District',
+    badge: 'Up to 100 Players · Neon District',
     accent: 'from-[#7E22CE] to-[#1E1B4B]',
   },
   {
@@ -725,6 +725,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           onChange={(e) => onSelectBotCount(Number(e.target.value))}
                           className="w-full rounded-lg border border-white/20 bg-[#12051B] px-2 py-1 text-xs font-semibold text-white"
                         >
+                          <option value={99}>100 Players</option>
                           <option value={49}>50 Players</option>
                           <option value={19}>20 Players</option>
                           <option value={7}>8 Players</option>

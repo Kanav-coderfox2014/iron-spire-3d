@@ -6,12 +6,16 @@ import { animateFighterRig, buildFighterRig3D, FighterRig3D } from '../game/thre
 import { createSafeWebGLRenderer, detectSoftwareGl } from '../game/webglSupport';
 import { FighterAvatar } from './FighterAvatar';
 
+export type PreviewViewPreset = 'full' | 'feet' | 'back' | 'head';
+
 interface FighterPreview3DProps {
   loadout: FighterLoadout;
   width?: number;
   height?: number;
   interactive?: boolean;
   pose?: 'idle' | 'emote' | 'pickaxe' | 'glider';
+  viewPreset?: PreviewViewPreset;
+  autoRotate?: boolean;
   className?: string;
 }
 
@@ -21,19 +25,32 @@ export const FighterPreview3D: React.FC<FighterPreview3DProps> = ({
   height = 290,
   interactive = true,
   pose = 'idle',
+  viewPreset = 'full',
+  autoRotate = true,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rigRef = useRef<FighterRig3D | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
-  const yawRef = useRef(0.2);
+  const yawRef = useRef(
+    viewPreset === 'back' ? Math.PI + 0.18 : viewPreset === 'feet' ? 0.42 : 0.2,
+  );
   const draggingRef = useRef(false);
   const lastXRef = useRef(0);
   const poseRef = useRef(pose);
+  const viewPresetRef = useRef<PreviewViewPreset>(viewPreset);
+  const autoRotateRef = useRef(autoRotate);
   const emoteIdRef = useRef(loadout.emoteId);
   const [fallbackActive, setFallbackActive] = useState(false);
 
   poseRef.current = pose;
+  autoRotateRef.current = autoRotate;
+  if (viewPresetRef.current !== viewPreset) {
+    viewPresetRef.current = viewPreset;
+    if (viewPreset === 'back') yawRef.current = Math.PI + 0.18;
+    else if (viewPreset === 'feet') yawRef.current = 0.42;
+    else yawRef.current = 0.18;
+  }
   emoteIdRef.current = loadout.emoteId;
 
   useEffect(() => {
@@ -120,9 +137,25 @@ export const FighterPreview3D: React.FC<FighterPreview3DProps> = ({
       prevNow = now;
       const t = (now - start) / 1000;
       const activeRig = rigRef.current;
+      const camGoalPos = new THREE.Vector3(0, 1.38, 4.25);
+      const camGoalLook = new THREE.Vector3(0, 0.96, 0);
+      const vp = viewPresetRef.current;
+      if (vp === 'feet') {
+        camGoalPos.set(0.35, 0.56, 2.05);
+        camGoalLook.set(0, 0.24, 0);
+      } else if (vp === 'back') {
+        camGoalPos.set(0, 1.48, 3.0);
+        camGoalLook.set(0, 1.15, 0);
+      } else if (vp === 'head') {
+        camGoalPos.set(0, 1.66, 2.2);
+        camGoalLook.set(0, 1.48, 0);
+      }
+      camera.position.lerp(camGoalPos, 1 - Math.exp(-8 * dt));
+      camera.lookAt(camGoalLook);
+
       if (activeRig) {
-        if (!draggingRef.current) {
-          yawRef.current += 0.34 * dt;
+        if (!draggingRef.current && autoRotateRef.current && vp !== 'back') {
+          yawRef.current += (vp === 'feet' ? 0.52 : 0.34) * dt;
         }
         activeRig.root.rotation.y = yawRef.current;
         const p = poseRef.current;

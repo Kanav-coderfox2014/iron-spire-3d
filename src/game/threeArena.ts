@@ -91,6 +91,7 @@ export interface BuiltArenaScene {
   syncHarvestNodes: (nodes: HarvestNode[], highlightId?: string | null) => void;
   syncLlamas: (activeIds: Set<string>) => void;
   syncSlurpBarrels: (activeIds: Set<string>) => void;
+  updateBushOverlap: (activeBushId: string | null) => void;
   update: (time: number, dt: number) => void;
   dispose: () => void;
 }
@@ -1290,6 +1291,55 @@ export function buildArena3D(
     harvestVisuals.set(node.id, { id: node.id, group: hGroup, weakRing, baseY: node.y });
   }
 
+  // 3B1. Lush Hidable Fortnite Bushes (multi-puff leafy cover that turns translucent when hiding inside!)
+  const bushVisuals = new Map<string, { group: THREE.Group; mat: THREE.MeshStandardMaterial; darkMat: THREE.MeshStandardMaterial }>();
+  const bushList = layout.bushes ?? [];
+  const bushColorLight = biome === 'desert' ? '#65A30D' : biome === 'neon' ? '#10B981' : '#22C55E';
+  const bushColorDark = biome === 'desert' ? '#3F6212' : biome === 'neon' ? '#047857' : '#15803D';
+  for (const bush of bushList) {
+    const bMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: bushColorLight,
+        roughness: 0.85,
+        transparent: true,
+        opacity: 1.0,
+      }),
+    );
+    const bDarkMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: bushColorDark,
+        roughness: 0.9,
+        transparent: true,
+        opacity: 1.0,
+      }),
+    );
+    const bGroup = new THREE.Group();
+    bGroup.position.set(bush.x, bush.y, bush.z);
+    const s = bush.radius / 2.35;
+    const puffs: Array<[number, number, number, number, boolean]> = [
+      [0, 1.05 * s, 0, 1.48 * s, true],
+      [-0.95 * s, 0.78 * s, 0.45 * s, 1.08 * s, false],
+      [0.98 * s, 0.82 * s, 0.35 * s, 1.05 * s, false],
+      [-0.55 * s, 0.78 * s, -0.92 * s, 1.12 * s, true],
+      [0.65 * s, 0.75 * s, -0.88 * s, 1.06 * s, false],
+      [0.1 * s, 1.62 * s, 0.08 * s, 0.92 * s, true],
+      [0, 0.62 * s, 1.05 * s, 0.94 * s, false],
+    ];
+    for (const [px, py, pz, pr, light] of puffs) {
+      const puff = new THREE.Mesh(
+        trackGeo(new THREE.DodecahedronGeometry(pr, 0)),
+        light ? bMat : bDarkMat,
+      );
+      puff.position.set(px, py, pz);
+      puff.rotation.set(px * 0.4, pz * 0.7, py * 0.3);
+      puff.castShadow = false;
+      puff.receiveShadow = true;
+      bGroup.add(puff);
+    }
+    group.add(bGroup);
+    bushVisuals.set(bush.id, { group: bGroup, mat: bMat, darkMat: bDarkMat });
+  }
+
   // 3B2. Iconic Blue Fortnite Reboot Vans near central POIs
   if (!compact) {
     const vanCoords = [
@@ -1986,6 +2036,16 @@ export function buildArena3D(
     syncSlurpBarrels(activeIds: Set<string>) {
       for (const [id, bg] of barrelVisuals) {
         bg.visible = activeIds.has(id);
+      }
+    },
+    updateBushOverlap(activeBushId: string | null) {
+      for (const [id, bv] of bushVisuals) {
+        const inside = id === activeBushId;
+        const targetOp = inside ? 0.38 : 1.0;
+        if (Math.abs(bv.mat.opacity - targetOp) > 0.01) {
+          bv.mat.opacity = targetOp;
+          bv.darkMat.opacity = targetOp;
+        }
       }
     },
     update(time: number) {

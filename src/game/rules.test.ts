@@ -5,7 +5,9 @@ import {
   appendUniqueChatMessage,
   applyFortniteConsumable,
   applyHealConsumable,
+  applyMonthlySeasonReset,
   applyShieldAndHpDamage,
+  buyBattlePassLevels,
   calculateLevelFromXp,
   canClaimBattlePassTier,
   computeAiShotSolution,
@@ -27,6 +29,7 @@ import {
   decodeFightMeDna,
   encodeFightMeDna,
   findAimAssistTarget,
+  findContainingBush,
   generateArenaLayout,
   getBattlePassClaimKey,
   getBuildGridKey,
@@ -57,7 +60,9 @@ import {
   xpRequiredForLevel,
 } from './rules';
 import {
+  BATTLE_PASS_PRICE_VBUCKS,
   BATTLE_PASS_TIERS,
+  BATTLE_PASS_VBUCKS_RETURN,
   BOT_SKIN_POOL,
   createInitialProfile,
   EMOTES,
@@ -68,7 +73,10 @@ import {
   LOCKER_EXTRAS,
   PICKAXES,
   SHADOW_PLAYER_HANDLES,
+  SHOP_BUNDLES,
   SKIN_CATALOG,
+  SKIN_STYLE_PROFILES,
+  getSkinDef,
 } from './catalog';
 
 test('Lobby offers ONLY the 4 requested Fortnite modes without Infinite Royale', () => {
@@ -94,14 +102,16 @@ test('Everyone starts with Default Jonesy whole skin, zero Boy/Girl frame, and z
 
 test('Battle Pass contains Whole Character Skins and respects level progression', () => {
   const skinTiers = BATTLE_PASS_TIERS.filter((t) => t.rewardType === 'skin');
-  assert.ok(skinTiers.length >= 6);
+  assert.equal(skinTiers.length, 12);
   for (const st of skinTiers) {
     assert.ok(SKIN_CATALOG.some((s) => s.id === st.itemId));
   }
-  assert.equal(canClaimBattlePassTier(1, 1, []), true);
-  assert.equal(canClaimBattlePassTier(3, 3, []), false);
-  assert.equal(canClaimBattlePassTier(3, 4, []), true);
-  assert.equal(canClaimBattlePassTier(3, 5, [3]), false);
+  const t1 = BATTLE_PASS_TIERS[0];
+  const t3 = BATTLE_PASS_TIERS[2];
+  assert.equal(canClaimBattlePassTier(t1.tier, t1.requiredLevel, []), true);
+  assert.equal(canClaimBattlePassTier(t3.tier, Math.max(0, t3.requiredLevel - 1), []), false);
+  assert.equal(canClaimBattlePassTier(t3.tier, t3.requiredLevel, []), true);
+  assert.equal(canClaimBattlePassTier(t3.tier, t3.requiredLevel + 2, [t3.tier]), false);
 });
 
 test('Matches begin completely empty except Pickaxe [1] and 0/0/0 materials', () => {
@@ -276,24 +286,78 @@ test('Battle Bus pose, Storm Phases, and XP leveling function deterministically'
   assert.ok(s4.startRadius < s1.startRadius);
   assert.ok(s4.damagePerSec > s1.damagePerSec);
 
-  assert.equal(xpRequiredForLevel(1), 1500);
-  assert.equal(xpRequiredForLevel(2), 1850);
-  assert.equal(calculateLevelFromXp(0).level, 1);
-  assert.equal(calculateLevelFromXp(1499).level, 1);
-  assert.equal(calculateLevelFromXp(1500).level, 2);
+  assert.equal(xpRequiredForLevel(0), 1500);
+  assert.equal(xpRequiredForLevel(1), 1850);
+  assert.equal(calculateLevelFromXp(0).level, 0);
+  assert.equal(calculateLevelFromXp(1499).level, 0);
+  assert.equal(calculateLevelFromXp(1500).level, 1);
   assert.equal(calculateLevelFromXp(1500).xpIntoLevel, 0);
-  assert.equal(calculateLevelFromXp(1500 + 1850 + 250).level, 3);
+  assert.equal(calculateLevelFromXp(1500 + 1850 + 250).level, 2);
   assert.equal(calculateLevelFromXp(1500 + 1850 + 250).xpIntoLevel, 250);
 
-  const curSeason = getMonthlyBattlePassSeason(new Date('2026-12-19T12:00:00Z'), 0);
-  const nextSeason = getMonthlyBattlePassSeason(new Date('2026-12-19T12:00:00Z'), 1);
-  assert.equal(curSeason.tiers.length, 24);
-  assert.equal(nextSeason.tiers.length, 24);
-  assert.notEqual(curSeason.seasonId, nextSeason.seasonId);
-  const curSkinIds = curSeason.tiers.filter((t) => t.rewardType === 'skin').map((t) => t.itemId);
-  const nextSkinIds = nextSeason.tiers.filter((t) => t.rewardType === 'skin').map((t) => t.itemId);
-  assert.notDeepEqual(curSkinIds, nextSkinIds);
+  // Verify 3 monthly rotations: 12 disjoint skins each (36 unique BP skins), 1000V->1500V, kicks/cocktails/emotes/loading_screens
+  assert.equal(BATTLE_PASS_PRICE_VBUCKS, 1000);
+  assert.equal(BATTLE_PASS_VBUCKS_RETURN, 1500);
+  const seenSkinIds = new Set<string>();
+  const bpIds = getBattlePassItemIds();
+  const baseDate = new Date('2027-01-15T12:00:00Z');
+  for (let offset = 0; offset < 3; offset++) {
+    const season = getMonthlyBattlePassSeason(baseDate, offset);
+    assert.equal(season.tiers.length, 36);
+    assert.equal(season.priceVbucks, 1000);
+    assert.equal(season.totalVbucksReward, 1500);
 
+    const skins = season.tiers.filter((t) => t.rewardType === 'skin');
+    assert.equal(skins.length, 12, `Month offset ${offset} must have exactly 12 skins`);
+    for (const s of skins) {
+      assert.equal(seenSkinIds.has(s.itemId), false, `Skin ${s.itemId} repeated across monthly Battle Passes!`);
+      seenSkinIds.add(s.itemId);
+      assert.equal(bpIds.has(s.itemId), true);
+    }
+
+    const vbucksTotal = season.tiers
+      .filter((t) => t.rewardType === 'vbucks')
+      .reduce((acc, t) => acc + (t.vbucksAmount ?? 0), 0);
+    assert.equal(vbucksTotal, 1500, `Month offset ${offset} must grant 1500 V-Bucks`);
+
+    assert.ok(season.tiers.some((t) => t.rewardType === 'kicks'));
+    assert.ok(season.tiers.some((t) => t.rewardType === 'cocktail'));
+    assert.ok(season.tiers.some((t) => t.rewardType === 'emote'));
+    assert.ok(season.tiers.some((t) => t.rewardType === 'loading_screen'));
+  }
+  assert.equal(seenSkinIds.size, 36);
+
+  // Verify Shop has ZERO overlap with any Battle Pass exclusive item across all 3 rotations
+  const allShopIds = [
+    ...SKIN_CATALOG.filter((x) => x.vbucksPrice > 0 && !bpIds.has(x.id)).map((x) => x.id),
+    ...PICKAXES.filter((x) => x.vbucksPrice > 0 && !bpIds.has(x.id)).map((x) => x.id),
+    ...GLIDERS.filter((x) => x.vbucksPrice > 0 && !bpIds.has(x.id)).map((x) => x.id),
+    ...EMOTES.filter((x) => x.vbucksPrice > 0 && !bpIds.has(x.id)).map((x) => x.id),
+    ...LOCKER_EXTRAS.filter((x) => x.vbucksPrice > 0 && !bpIds.has(x.id)).map((x) => x.id),
+  ];
+  assert.ok(allShopIds.length >= 60);
+  for (const id of allShopIds) {
+    assert.equal(bpIds.has(id), false, `BP exclusive ${id} leaked into Item Shop`);
+  }
+
+  // Verify monthly reset sets XP and Level back to 0 while keeping unlocked items and V-Bucks
+  const richProfile = {
+    ...createInitialProfile('p_reset', 'FN-9999'),
+    xp: 25000,
+    vbucks: 2400,
+    unlockedItems: ['jonesy_default', 'shop_banana_split'],
+    lastSeasonId: '2026-12',
+  };
+  assert.ok(calculateLevelFromXp(richProfile.xp).level > 5);
+  const resetRes = applyMonthlySeasonReset(richProfile, '2027-01');
+  assert.equal(resetRes.resetOccurred, true);
+  assert.equal(resetRes.profile.xp, 0);
+  assert.equal(calculateLevelFromXp(resetRes.profile.xp).level, 0);
+  assert.equal(resetRes.profile.vbucks, 2400);
+  assert.equal(resetRes.profile.unlockedItems.includes('shop_banana_split'), true);
+  assert.equal(resetRes.profile.lastSeasonId, '2027-01');
+
+  const curSeason = getMonthlyBattlePassSeason(new Date('2026-12-19T12:00:00Z'), 0);
   const tier1 = curSeason.tiers[0];
   const tier2 = curSeason.tiers[1];
   assert.equal(
@@ -465,6 +529,7 @@ test('50-player royale gives every player a unique name and diverse bot skins', 
     auraId: 'aura_sovereign' as const,
     kicksId: 'kicks_none' as const,
     cocktailId: 'ck_none' as const,
+    loadingScreenId: 'ls_island_drop' as const,
     emoteId: 'em_floss' as const,
   };
   const parts = createRoyaleParticipants({
@@ -846,3 +911,146 @@ test('Compact and full islands spawn multiple Sniper Rifles', () => {
   assert.ok(fullSnipers.length >= 6, `Expected >=6 snipers on full island, got ${fullSnipers.length}`);
 });
 
+test('Every skin has a unique style profile with clear male/female diversity, hair, and accessories', () => {
+  const hairSet = new Set<string>();
+  const headwearSet = new Set<string>();
+  const outfitSet = new Set<string>();
+  let femaleCount = 0;
+  let maleCount = 0;
+
+  for (const skin of SKIN_CATALOG) {
+    const profile = SKIN_STYLE_PROFILES[skin.id];
+    assert.ok(profile, `Missing SKIN_STYLE_PROFILES entry for ${skin.id}`);
+    const def = getSkinDef(skin.id);
+    assert.ok(def.bodyType === 'female' || def.bodyType === 'male', `Invalid bodyType for ${skin.id}`);
+    if (def.bodyType === 'female') femaleCount++;
+    else maleCount++;
+    hairSet.add(def.hairStyle ?? 'none');
+    headwearSet.add(def.headwear ?? 'none');
+    outfitSet.add(def.outfitStyle ?? 'tactical');
+  }
+
+  assert.ok(femaleCount >= 18, `Expected >=18 female skins, got ${femaleCount}`);
+  assert.ok(maleCount >= 25, `Expected >=25 male skins, got ${maleCount}`);
+  assert.ok(hairSet.size >= 8, `Expected >=8 distinct hair styles, got ${hairSet.size}`);
+  assert.ok(headwearSet.size >= 12, `Expected >=12 distinct headwear types, got ${headwearSet.size}`);
+  assert.ok(outfitSet.size >= 6, `Expected >=6 distinct outfit silhouettes, got ${outfitSet.size}`);
+
+  // Confirm featured female and male skins have matching body types
+  assert.equal(getSkinDef('shop_dread_fate').bodyType, 'female');
+  assert.equal(getSkinDef('shop_sakura_queen').bodyType, 'female');
+  assert.equal(getSkinDef('shop_golden_lynx').bodyType, 'female');
+  assert.equal(getSkinDef('shop_bunny_brawler').bodyType, 'female');
+  assert.equal(getSkinDef('shop_yule_trooper').bodyType, 'male');
+  assert.equal(getSkinDef('shop_beef_boss').bodyType, 'male');
+  assert.equal(getSkinDef('shop_blackheart').bodyType, 'male');
+});
+
+test('Item Shop has 14 discounted multi-item Bundles, huge exclusive catalog, and zero BP overlap', () => {
+  const bpIds = getBattlePassItemIds();
+  assert.equal(SHOP_BUNDLES.length, 14);
+
+  for (const bundle of SHOP_BUNDLES) {
+    assert.ok(bundle.items.length >= 3, `Bundle ${bundle.id} should include >=3 items`);
+    assert.ok(
+      bundle.priceVbucks < bundle.originalPrice,
+      `Bundle ${bundle.id} must be discounted below original price`,
+    );
+    assert.ok(
+      bundle.items.some((i) => i.kind === 'skin'),
+      `Bundle ${bundle.id} must include an Outfit`,
+    );
+    for (const item of bundle.items) {
+      assert.equal(
+        bpIds.has(item.itemId),
+        false,
+        `Battle Pass item ${item.itemId} leaked into bundle ${bundle.id}`,
+      );
+      if (item.kind === 'skin') assert.ok(SKIN_CATALOG.some((s) => s.id === item.itemId), `Unknown skin ${item.itemId}`);
+      if (item.kind === 'pickaxe') assert.ok(PICKAXES.some((p) => p.id === item.itemId), `Unknown pickaxe ${item.itemId}`);
+      if (item.kind === 'glider') assert.ok(GLIDERS.some((g) => g.id === item.itemId), `Unknown glider ${item.itemId}`);
+      if (item.kind === 'emote') assert.ok(EMOTES.some((e) => e.id === item.itemId), `Unknown emote ${item.itemId}`);
+      if (['backgear', 'aura', 'kicks', 'cocktail', 'loading_screen'].includes(item.kind)) {
+        assert.ok(LOCKER_EXTRAS.some((x) => x.id === item.itemId), `Unknown extra ${item.itemId}`);
+      }
+    }
+  }
+
+  const allShopIds = [
+    ...SKIN_CATALOG.filter((s) => s.vbucksPrice > 0 && !bpIds.has(s.id)).map((s) => s.id),
+    ...PICKAXES.filter((p) => p.vbucksPrice > 0 && !bpIds.has(p.id)).map((p) => p.id),
+    ...GLIDERS.filter((g) => g.vbucksPrice > 0 && !bpIds.has(g.id)).map((g) => g.id),
+    ...EMOTES.filter((e) => e.vbucksPrice > 0 && !bpIds.has(e.id)).map((e) => e.id),
+    ...LOCKER_EXTRAS.filter((x) => x.vbucksPrice > 0 && !bpIds.has(x.id)).map((x) => x.id),
+  ];
+  assert.ok(allShopIds.length >= 100, `Expected huge shop (100+ items), got ${allShopIds.length}`);
+  assert.ok(allShopIds.every((id) => !bpIds.has(id)));
+});
+
+test('Players start with 600,000 V-Bucks, Shop features Sweaty skins, and Islands spawn hidable bushes', () => {
+  const starter = createInitialProfile('owner_test', 'FN-600K');
+  assert.equal(starter.vbucks, 600000);
+
+  const bpIds = getBattlePassItemIds();
+  const sweatySkins = SKIN_CATALOG.filter((s) => s.sweaty);
+  assert.ok(sweatySkins.length >= 10, `Expected >=10 sweaty skins, got ${sweatySkins.length}`);
+  for (const s of sweatySkins) {
+    assert.equal(bpIds.has(s.id), false, `Sweaty skin ${s.id} must be Shop-exclusive`);
+    assert.ok(SKIN_STYLE_PROFILES[s.id], `Missing style profile for ${s.id}`);
+  }
+
+  const compactIsland = generateArenaLayout(1, { compact: true, training: true });
+  const fullIsland = generateArenaLayout(1, { compact: false });
+  assert.ok((compactIsland.bushes?.length ?? 0) >= 22, `Expected >=22 compact bushes, got ${compactIsland.bushes?.length ?? 0}`);
+  assert.ok((fullIsland.bushes?.length ?? 0) >= 36, `Expected >=36 full bushes, got ${fullIsland.bushes?.length ?? 0}`);
+
+  const sampleBush = fullIsland.bushes![0];
+  assert.equal(findContainingBush(sampleBush.x, sampleBush.z, fullIsland.bushes)?.id, sampleBush.id);
+  assert.equal(findContainingBush(sampleBush.x + sampleBush.radius + 5, sampleBush.z, fullIsland.bushes), null);
+});
+
+test('100-player Battle Royale scales island radius and generates 100 unique participants', () => {
+  const fullRadius = computeIslandRadiusForPlayerCount(100, false);
+  const compactRadius = computeIslandRadiusForPlayerCount(100, true);
+  assert.ok(fullRadius >= 400 && fullRadius <= 440, `Expected 100-player full radius in [400, 440], got ${fullRadius}`);
+  assert.ok(compactRadius >= 280 && compactRadius <= 310, `Expected 100-player compact radius in [280, 310], got ${compactRadius}`);
+
+  const playerLoadout = createInitialProfile('p100', 'FN-0100').loadout;
+  const parts = createRoyaleParticipants({
+    playerId: 'p100',
+    playerCallsign: 'CenturyKing',
+    playerLevel: 15,
+    playerLoadout,
+    islandSeed: 2,
+    botCount: 99,
+    handlePool: SHADOW_PLAYER_HANDLES,
+    seedOffset: 4,
+    skinPool: BOT_SKIN_POOL,
+    pickaxePool: PICKAXES.map((p) => p.id),
+    gliderPool: GLIDERS.map((g) => g.id),
+  });
+  assert.equal(parts.length, 100);
+  assert.equal(new Set(parts.map((p) => p.callsign.trim().toUpperCase())).size, 100);
+  assert.equal(parts[0].isLocalPlayer, true);
+});
+
+test('Buying Battle Pass levels costs exactly 1,000 V-Bucks per level and updates XP precisely', () => {
+  const buy1 = buyBattlePassLevels(0, 600000, 1);
+  assert.equal(buy1.ok, true);
+  assert.equal(buy1.levelsBought, 1);
+  assert.equal(buy1.cost, 1000);
+  assert.equal(buy1.vbucks, 599000);
+  assert.equal(calculateLevelFromXp(buy1.xp).level, 1);
+
+  const buy10 = buyBattlePassLevels(buy1.xp, buy1.vbucks, 10);
+  assert.equal(buy10.ok, true);
+  assert.equal(buy10.levelsBought, 10);
+  assert.equal(buy10.cost, 10000);
+  assert.equal(buy10.vbucks, 589000);
+  assert.equal(calculateLevelFromXp(buy10.xp).level, 11);
+
+  const cantAfford = buyBattlePassLevels(0, 500, 1);
+  assert.equal(cantAfford.ok, false);
+  assert.equal(cantAfford.vbucks, 500);
+  assert.equal(calculateLevelFromXp(cantAfford.xp).level, 0);
+});

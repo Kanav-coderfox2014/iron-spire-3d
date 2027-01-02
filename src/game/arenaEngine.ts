@@ -24,6 +24,7 @@ import {
   cycleBuildMaterialOrder,
   cycleBuildShape,
   findAimAssistTarget,
+  findContainingBush,
   getBuildMaterialStats,
   getBuildPieceSurfaceY,
   getGunDef,
@@ -286,6 +287,8 @@ interface SimFighter {
   dbnoTimer: number;
   reviveProgress: number;
   revivingByName: string | null;
+  inBush: boolean;
+  bushRevealTimer: number;
   eliminated: boolean;
   rebootCardActive: boolean;
   rebootCardX: number;
@@ -500,8 +503,8 @@ export class Arena3DEngine {
   private pointerMoved = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
-  private mouseHoldFire = false;
-  private mouseHoldDuration = 0;
+  private hoverLastX: number | null = null;
+  private hoverLastY: number | null = null;
   private lastClickAimYaw: number | null = null;
   private lastClickAimPitch: number | null = null;
   private adsHeld = false;
@@ -750,6 +753,7 @@ export class Arena3DEngine {
     const dom = this.activeCanvas;
     if (dom) {
       dom.addEventListener('pointerdown', this.onPointerDown);
+      dom.addEventListener('pointerleave', this.onPointerLeave);
       dom.addEventListener('contextmenu', this.onContextMenu);
     }
     window.addEventListener('pointermove', this.onPointerMove);
@@ -785,7 +789,8 @@ export class Arena3DEngine {
     this.queuedMaterialCycles = 0;
     this.adsHeld = false;
     this.pointerDragging = false;
-    this.mouseHoldFire = false;
+    this.hoverLastX = null;
+    this.hoverLastY = null;
     this.virtualInput = createVirtualInputDefault();
     this.prevVirtualInput = createVirtualInputDefault();
     this.pendingVirtualActions.clear();
@@ -797,6 +802,11 @@ export class Arena3DEngine {
     }
   };
 
+  private onPointerLeave = (): void => {
+    this.hoverLastX = null;
+    this.hoverLastY = null;
+  };
+
   private onPointerDown = (e: PointerEvent): void => {
     if (this.mode === 'exhibition') return;
     this.pointerDragging = true;
@@ -806,18 +816,11 @@ export class Arena3DEngine {
     this.pointerStartY = e.clientY;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
+    this.hoverLastX = e.clientX;
+    this.hoverLastY = e.clientY;
     this.pointerMoved = false;
-    if (e.button === 0 && this.pointerType === 'mouse') {
-      this.mouseHoldFire = true;
-      this.mouseHoldDuration = 0;
-      if (!this.paused && this.phase === 'active') {
-        const local = this.getLocalFighter();
-        if (local && local.skyPhase === 'ground' && !local.dbno && !local.eliminated) {
-          this.applyClickScreenRay(e.clientX, e.clientY);
-          this.justPressed.add('MouseShoot');
-        }
-      }
-    } else if (e.button === 2 && this.pointerType === 'mouse') {
+    // Touchpad / left-click taps must NEVER shoot — shooting uses [Q] or the on-screen FIRE button.
+    if (e.button === 2 && this.pointerType === 'mouse') {
       this.rmbDownAt = performance.now();
       const local = this.getLocalFighter();
       if (local && !local.buildMode && local.skyPhase === 'ground') {
@@ -827,14 +830,50 @@ export class Arena3DEngine {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
-    if (!this.pointerDragging || this.mode === 'exhibition') return;
-    const rawDx = e.clientX - this.lastPointerX;
-    const rawDy = e.clientY - this.lastPointerY;
-    this.lastPointerX = e.clientX;
-    this.lastPointerY = e.clientY;
-    if (Math.hypot(e.clientX - this.pointerStartX, e.clientY - this.pointerStartY) > 12) {
-      this.pointerMoved = true;
+    if (this.mode === 'exhibition' || this.paused || this.phase !== 'active') {
+      this.hoverLastX = null;
+      this.hoverLastY = null;
+      return;
     }
+
+    const locked = typeof document !== 'undefined' && document.pointerLockElement === this.activeCanvas;
+    let rawDx = 0;
+    let rawDy = 0;
+
+    if (locked) {
+      rawDx = e.movementX || 0;
+      rawDy = e.movementY || 0;
+      this.pointerMoved = true;
+    } else if (this.pointerDragging) {
+      rawDx = e.clientX - this.lastPointerX;
+      rawDy = e.clientY - this.lastPointerY;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this.hoverLastX = e.clientX;
+      this.hoverLastY = e.clientY;
+      if (Math.hypot(e.clientX - this.pointerStartX, e.clientY - this.pointerStartY) > 12) {
+        this.pointerMoved = true;
+      }
+    } else if (e.pointerType === 'mouse' && e.target === this.activeCanvas) {
+      // Free camera look by moving touchpad/cursor across the canvas without holding any button
+      if (this.hoverLastX === null || this.hoverLastY === null) {
+        this.hoverLastX = e.clientX;
+        this.hoverLastY = e.clientY;
+        return;
+      }
+      rawDx = e.clientX - this.hoverLastX;
+      rawDy = e.clientY - this.hoverLastY;
+      this.hoverLastX = e.clientX;
+      this.hoverLastY = e.clientY;
+      if (Math.hypot(rawDx, rawDy) > 600) {
+        return;
+      }
+    } else {
+      this.hoverLastX = null;
+      this.hoverLastY = null;
+      return;
+    }
+
     const dx = this.landscapeRotated ? rawDy : rawDx;
     const dy = this.landscapeRotated ? -rawDx : rawDy;
     const adsScale = this.adsHeld ? 0.65 : 1;
@@ -849,8 +888,6 @@ export class Arena3DEngine {
     const btn = this.pointerButton;
     const ptrType = this.pointerType;
     this.pointerDragging = false;
-    this.mouseHoldFire = false;
-    this.mouseHoldDuration = 0;
     if (btn === 2) {
       this.adsHeld = false;
     }
@@ -1293,8 +1330,8 @@ export class Arena3DEngine {
       this.cameraYaw = 0;
     }
     this.cameraPitch = 0.06;
-    this.mouseHoldFire = false;
-    this.mouseHoldDuration = 0;
+    this.hoverLastX = null;
+    this.hoverLastY = null;
     this.lastClickAimYaw = null;
     this.lastClickAimPitch = null;
 
@@ -1513,6 +1550,8 @@ export class Arena3DEngine {
       dbnoTimer: 0,
       reviveProgress: 0,
       revivingByName: null,
+      inBush: false,
+      bushRevealTimer: 0,
       eliminated: false,
       rebootCardActive: false,
       rebootCardX: sx,
@@ -1925,9 +1964,7 @@ export class Arena3DEngine {
       this.lastTime = now;
       const dt = Math.min(0.05, Math.max(0.001, rawDt));
 
-      if (!this.paused) {
-        this.stepSimulation(dt, rawDt);
-      }
+      this.stepSimulation(dt, rawDt);
       this.renderFrame(dt);
 
       if (this.isSoftwareGl && this.renderer && !this.contextLost) {
@@ -1994,9 +2031,6 @@ export class Arena3DEngine {
     this.stepSparks(dt);
     this.stepBullets(dt);
     this.stepWorldEffects(dt);
-    if (this.mouseHoldFire && this.phase === 'active' && !this.paused) {
-      this.mouseHoldDuration += dt;
-    }
 
     if (this.arena) {
       this.arena.update(this.elapsed, dt);
@@ -2152,10 +2186,22 @@ export class Arena3DEngine {
       }
     }
 
-    // Step each fighter
+    // Step each fighter & update bush stealth state (including while crawling/DBNO)
+    let activeLocalBushId: string | null = null;
+    const islandBushes = this.arena?.layout.bushes;
     for (const f of this.fighters) {
       this.stepFighter(f, dt);
+      f.bushRevealTimer = Math.max(0, f.bushRevealTimer - dt);
+      const curBush =
+        f.skyPhase === 'ground' && !f.eliminated && f.hp > 0
+          ? findContainingBush(f.x, f.z, islandBushes)
+          : null;
+      f.inBush = Boolean(curBush);
+      if (f.isLocalPlayer) {
+        activeLocalBushId = curBush?.id ?? null;
+      }
     }
+    this.arena?.updateBushOverlap(activeLocalBushId);
 
     // Lightweight anti-overlap body separation so 50 fighters never stack/glitch inside each other
     const nFighters = this.fighters.length;
@@ -2389,7 +2435,6 @@ export class Arena3DEngine {
       ? 'heavy'
       : undefined;
 
-    const holdMouseShoot = this.mouseHoldFire && this.mouseHoldDuration > 0.08;
     const holdKeyShoot = this.keysHeld.has('KeyQ');
     const lock = this.getLocalAimLock(local, this.lastClickAimYaw ?? this.cameraYaw, this.lastClickAimPitch ?? 0);
     const sendYaw = lock ? lock.aimYaw : (this.lastClickAimYaw ?? this.cameraYaw);
@@ -2402,7 +2447,7 @@ export class Arena3DEngine {
       yaw: sendYaw,
       aimPitch: this.cameraPitch,
       jump: this.consumeAction('jump'),
-      shoot: this.consumeAction('shoot') || holdMouseShoot || holdKeyShoot || this.virtualInput.shoot,
+      shoot: this.consumeAction('shoot') || holdKeyShoot || this.virtualInput.shoot,
       reload: this.consumeAction('reload'),
       attack,
       useSlot2: this.consumeAction('slot4'),
@@ -2475,7 +2520,7 @@ export class Arena3DEngine {
       case 'slide':
         return this.justPressed.has('ControlLeft') || this.justPressed.has('ControlRight') || latched('slide');
       case 'shoot':
-        return this.justPressed.has('MouseShoot') || this.justPressed.has('KeyQ') || latched('shoot');
+        return this.justPressed.has('KeyQ') || latched('shoot');
       case 'reload':
         return this.justPressed.has('KeyR') || latched('reload');
       case 'light':
@@ -2572,15 +2617,23 @@ export class Arena3DEngine {
         f.revivingByName = null;
       }
 
+      let isCrawling = false;
       if (f.isLocalPlayer) {
         const mv = this.readLocalMoveVector();
         const mLen = Math.hypot(mv.moveX, mv.moveZ);
         if (mLen > 0.1) {
+          isCrawling = true;
           f.vx = (mv.moveX / mLen) * 2.1;
           f.vz = (mv.moveZ / mLen) * 2.1;
           f.yaw = Math.atan2(mv.moveX, mv.moveZ);
+          f.stridePhase += dt * 7.5;
+        } else {
+          f.vx *= Math.exp(-8 * dt);
+          f.vz *= Math.exp(-8 * dt);
         }
       } else {
+        isCrawling = Math.hypot(f.vx, f.vz) > 0.25;
+        if (isCrawling) f.stridePhase += dt * 7.0;
         f.vx *= Math.exp(-6 * dt);
         f.vz *= Math.exp(-6 * dt);
       }
@@ -2591,10 +2644,10 @@ export class Arena3DEngine {
       const surfaceY = this.getSurfaceHeightAt(f.x, f.z, f.y);
       f.y = Math.max(surfaceY, f.y + f.vy * dt);
       if (f.y <= surfaceY + 0.05) f.vy = 0;
-      f.rig.root.position.set(f.x, f.y - 0.35, f.z);
+      f.rig.root.position.set(f.x, f.y, f.z);
       f.rig.root.rotation.y = f.yaw;
-      f.pose = 'slide';
-      animateFighterRig(f.rig, 'slide', this.elapsed, f.stridePhase, 0, 0, f.loadout.emoteId ?? 'em_boogie', dt);
+      f.pose = 'crawl';
+      animateFighterRig(f.rig, 'crawl', this.elapsed, f.stridePhase, isCrawling ? 1 : 0, 0, f.loadout.emoteId ?? 'em_boogie', dt);
 
       if (f.dbnoTimer <= 0) {
         const killer = f.lastAttackerId ? this.fighters.find((k) => k.id === f.lastAttackerId) : undefined;
@@ -3298,11 +3351,9 @@ export class Arena3DEngine {
       this.emitSnapshot(true);
     }
 
-    // Primary Fire / Pickaxe Swing ([Q] key, FIRE button, or Mouse Click — never blocked by Build Mode)
-    const holdMouseShoot = this.mouseHoldFire && this.mouseHoldDuration > 0.08;
+    // Primary Fire / Pickaxe Swing ([Q] key or FIRE button — touchpad taps never shoot!)
     const triggerPrimary =
       this.consumeAction('shoot') ||
-      holdMouseShoot ||
       this.keysHeld.has('KeyQ') ||
       this.virtualInput.shoot;
 
@@ -3591,6 +3642,7 @@ export class Arena3DEngine {
 
     f.healing = false;
     f.buildMode = false;
+    f.bushRevealTimer = 1.2;
     f.magAmmo -= 1;
     f.fireCooldown = 1 / gun.fireRate;
     f.yaw = aimYaw;
@@ -4701,6 +4753,8 @@ export class Arena3DEngine {
       aliveCount += 1;
       if (other.id === f.id || other.team === f.team || other.skyPhase === 'bus') continue;
       const d = Math.hypot(other.x - f.x, other.z - f.z);
+      // Enemies cannot spot fighters hidden inside bushes unless within 5.5m or just fired
+      if (other.inBush && other.bushRevealTimer <= 0 && d > 5.5) continue;
       if (d < enemyDist) {
         enemyDist = d;
         enemy = other;
@@ -5765,6 +5819,7 @@ export class Arena3DEngine {
         elims: this.totalKills,
       },
       teamMode: this.teamMode,
+      inBush: Boolean(local && local.inBush && local.bushRevealTimer <= 0),
       dbno: local?.dbno ?? false,
       dbnoBleedSeconds: local?.dbno ? Number(local.dbnoTimer.toFixed(1)) : 0,
       reviveProgress: local?.reviveProgress ?? 0,
@@ -6059,6 +6114,7 @@ export class Arena3DEngine {
     const dom = this.activeCanvas;
     if (dom) {
       dom.removeEventListener('pointerdown', this.onPointerDown);
+      dom.removeEventListener('pointerleave', this.onPointerLeave);
       dom.removeEventListener('contextmenu', this.onContextMenu);
       if (dom.parentNode === this.container) {
         this.container.removeChild(dom);

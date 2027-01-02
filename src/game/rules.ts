@@ -109,6 +109,7 @@ export function sanitizeLoadout(raw?: Partial<FighterLoadout> | null): FighterLo
     auraId: raw?.auraId ?? DEFAULT_LOADOUT.auraId,
     kicksId: raw?.kicksId ?? DEFAULT_LOADOUT.kicksId ?? 'kicks_none',
     cocktailId: raw?.cocktailId ?? DEFAULT_LOADOUT.cocktailId ?? 'ck_none',
+    loadingScreenId: raw?.loadingScreenId ?? DEFAULT_LOADOUT.loadingScreenId ?? 'ls_island_drop',
     emoteId: raw?.emoteId ?? DEFAULT_LOADOUT.emoteId,
   };
 }
@@ -438,11 +439,11 @@ export function computeIslandRadiusForPlayerCount(playerCount: number, compact =
   if (compact) {
     if (n <= 8) return 130;
     if (n <= 20) return 180;
-    return Math.min(255, Math.round(180 + (n - 20) * 1.85)); // 50 players -> ~235m spacious Reload island
+    return Math.min(310, Math.round(180 + (n - 20) * 1.6)); // 50 -> ~228m, 100 -> ~308m
   }
   if (n <= 8) return 190;
   if (n <= 20) return 265;
-  return Math.min(360, Math.round(265 + (n - 20) * 2.5)); // 50 players -> ~340m wide flat buildable island
+  return Math.min(440, Math.round(265 + (n - 20) * 2.15)); // 50 -> ~330m, 100 -> ~437m
 }
 
 export function computeFallDamage(fallMeters: number): number {
@@ -712,8 +713,8 @@ export function computeStormPhase(
 }
 
 export function xpRequiredForLevel(level: number): number {
-  const safeLvl = Math.max(1, Math.floor(level));
-  return 1500 + (safeLvl - 1) * 350;
+  const safeLvl = Math.max(0, Math.floor(level));
+  return 1500 + safeLvl * 350;
 }
 
 export function calculateLevelFromXp(xp: number): {
@@ -723,7 +724,7 @@ export function calculateLevelFromXp(xp: number): {
   progressPct: number;
 } {
   let remaining = Math.max(0, Math.floor(xp));
-  let level = 1;
+  let level = 0;
   while (level < 200) {
     const need = xpRequiredForLevel(level);
     if (remaining < need) {
@@ -739,6 +740,76 @@ export function calculateLevelFromXp(xp: number): {
   }
   const capNeed = xpRequiredForLevel(level);
   return { level, xpIntoLevel: capNeed, xpNeededForNext: capNeed, progressPct: 100 };
+}
+
+export const BATTLE_PASS_LEVEL_PRICE_VBUCKS = 1000;
+
+export function totalXpForLevel(targetLevel: number): number {
+  const safeTarget = Math.max(0, Math.min(200, Math.floor(targetLevel)));
+  let total = 0;
+  for (let i = 0; i < safeTarget; i += 1) {
+    total += xpRequiredForLevel(i);
+  }
+  return total;
+}
+
+export function buyBattlePassLevels(
+  currentXp: number,
+  currentVbucks: number,
+  levelsToBuy: number,
+): { ok: boolean; xp: number; vbucks: number; levelsBought: number; cost: number } {
+  const safeCount = Math.max(0, Math.floor(levelsToBuy));
+  if (safeCount <= 0) {
+    return { ok: false, xp: currentXp, vbucks: currentVbucks, levelsBought: 0, cost: 0 };
+  }
+  const { level: currentLevel } = calculateLevelFromXp(currentXp);
+  const clampedTarget = Math.min(200, currentLevel + safeCount);
+  const actualCount = clampedTarget - currentLevel;
+  if (actualCount <= 0) {
+    return { ok: false, xp: currentXp, vbucks: currentVbucks, levelsBought: 0, cost: 0 };
+  }
+  const cost = actualCount * BATTLE_PASS_LEVEL_PRICE_VBUCKS;
+  if (currentVbucks < cost) {
+    return { ok: false, xp: currentXp, vbucks: currentVbucks, levelsBought: 0, cost };
+  }
+  const nextXp = Math.max(currentXp, totalXpForLevel(clampedTarget));
+  return {
+    ok: true,
+    xp: nextXp,
+    vbucks: currentVbucks - cost,
+    levelsBought: actualCount,
+    cost,
+  };
+}
+
+/**
+ * Resets player XP/Level back to 0 when the calendar month rolls over to a new Battle Pass season,
+ * while preserving all unlocked cosmetics, V-Bucks, wins, friends, and loadout.
+ */
+export function applyMonthlySeasonReset<T extends { xp: number; lastSeasonId?: string }>(
+  profile: T,
+  currentSeasonId: string,
+): { profile: T; resetOccurred: boolean } {
+  if (profile.lastSeasonId && profile.lastSeasonId !== currentSeasonId) {
+    return {
+      profile: {
+        ...profile,
+        xp: 0,
+        lastSeasonId: currentSeasonId,
+      },
+      resetOccurred: true,
+    };
+  }
+  if (!profile.lastSeasonId) {
+    return {
+      profile: {
+        ...profile,
+        lastSeasonId: currentSeasonId,
+      },
+      resetOccurred: false,
+    };
+  }
+  return { profile, resetOccurred: false };
 }
 
 export function getRarityColorHex(rarity: RarityTier = 'common'): string {
@@ -1356,6 +1427,30 @@ export function generateArenaLayout(
     yaw: Math.atan2(-s.x, -s.z),
   }));
 
+  // Lush Fortnite hiding bushes scattered across clear land on every map
+  const targetBushCount = compact ? 22 : 36;
+  const bushes: Array<{ id: string; x: number; y: number; z: number; radius: number }> = [];
+  for (let i = 0; i < targetBushCount * 3 && bushes.length < targetBushCount; i++) {
+    const angle = i * 2.399963 + islandSeed * 0.41 + 1.1;
+    const minDist = compact ? 18 : 24;
+    const maxDist = Math.max(minDist + 20, worldRadius - 24);
+    const dist = minDist + ((i * 37 + islandSeed * 19) % Math.max(12, maxDist - minDist));
+    const bx = Math.round(Math.cos(angle) * dist);
+    const bz = Math.round(Math.sin(angle) * dist);
+    const hitsBuilding = buildings.some(
+      (b) => Math.abs(bx - b.x) < b.width * 0.5 + 4.5 && Math.abs(bz - b.z) < b.depth * 0.5 + 4.5,
+    );
+    if (hitsBuilding) continue;
+    if (bushes.some((existing) => Math.hypot(existing.x - bx, existing.z - bz) < 11)) continue;
+    bushes.push({
+      id: `bush_${bushes.length}`,
+      x: bx,
+      y: getTerrainHeightAt(bx, bz, islandSeed, compact, worldRadius, biome),
+      z: bz,
+      radius: 2.35 + (bushes.length % 3) * 0.22,
+    });
+  }
+
   return {
     islandSeed,
     compact,
@@ -1371,8 +1466,22 @@ export function generateArenaLayout(
     lootSpawns,
     chests,
     harvestNodes,
+    bushes,
     spawnPoints,
   };
+}
+
+export function findContainingBush(
+  x: number,
+  z: number,
+  bushes?: ReadonlyArray<{ id: string; x: number; z: number; radius: number }>,
+): { id: string; x: number; z: number; radius: number } | null {
+  if (!bushes || bushes.length === 0) return null;
+  for (let i = 0; i < bushes.length; i++) {
+    const b = bushes[i];
+    if (Math.hypot(x - b.x, z - b.z) <= b.radius * 0.92) return b;
+  }
+  return null;
 }
 
 export function getBuildPieceSurfaceY(

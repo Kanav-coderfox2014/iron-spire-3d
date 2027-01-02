@@ -6,8 +6,9 @@ import {
   Crown,
   Hammer,
   HeartPulse,
+  Leaf,
   MapPin,
-  Pause,
+  Menu,
   RotateCcw,
   Shield,
   Skull,
@@ -671,14 +672,14 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               <button
                 type="button"
                 tabIndex={-1}
-                aria-label="Pause Match"
+                aria-label="Match Menu"
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onTogglePause();
                 }}
                 className="p-1.5 rounded border border-sky-400/30 bg-[#0D2154] text-sky-100 hover:text-[#FACC15] cursor-pointer"
               >
-                <Pause className="w-3.5 h-3.5" />
+                <Menu className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
@@ -911,6 +912,17 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {/* Hidden in Bush Stealth Badge */}
+        {snapshot.inBush && !outcome && (
+          <div
+            data-testid="bush-hidden-badge"
+            className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/70 bg-emerald-950/90 px-3.5 py-1 text-[11px] font-display font-black italic uppercase tracking-wider text-emerald-200 shadow-lg"
+          >
+            <Leaf className="w-3.5 h-3.5 text-emerald-400" />
+            HIDDEN IN BUSH
           </div>
         )}
 
@@ -1619,23 +1631,23 @@ export const CombatHud: React.FC<CombatHudProps> = ({
 
         {!phoneMode && !outcome && (
           <div className="hidden sm:block text-center text-[10px] font-mono-tabular text-sky-100/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-            [WASD] Move · [Q] Fire · [C / RMB] Aim · [Shift] Sprint · [1-6] Hotbar · [E] Revive / Reboot / Chest · [B] Build · [Z] Wall · [X] Floor · [F] Stairs · [G] Cone · [V] Mat · [Y] Emote · [P] Pause
+            [WASD] Move · [Q] Fire · [C / RMB] Aim · [Shift] Sprint · [1-6] Hotbar · [E] Revive / Reboot / Chest · [B] Build · [Z] Wall · [X] Floor · [F] Stairs · [G] Cone · [V] Mat · [Y] Emote · [Esc / P] Menu
           </div>
         )}
       </div>
 
-      {/* Pause Modal */}
+      {/* Live Online Match Menu (Simulation Never Pauses) */}
       {paused && !outcome && (
         <div
-          className="absolute inset-0 z-40 pointer-events-auto flex items-start sm:items-center justify-center bg-black/75 p-3 sm:p-4 overflow-y-auto"
+          className="absolute inset-0 z-40 pointer-events-auto flex items-start sm:items-center justify-center bg-black/65 p-3 sm:p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
-          aria-label="Match Paused"
+          aria-label="Match Menu"
         >
           <div className="animate-modal-enter w-full max-w-md my-auto rounded-xl border border-sky-400/35 bg-[#091638] p-5 text-center shadow-2xl">
-            <h2 className="font-display text-3xl font-black italic text-white">MATCH PAUSED</h2>
+            <h2 className="font-display text-3xl font-black italic text-white">MATCH MENU</h2>
             <p className="text-xs text-sky-200 mt-1">
-              Island simulation paused. Resume drop or chat with Squad &amp; Online players.
+              Live online match — gameplay keeps running in real time and never stops, even if you switch tabs.
             </p>
             <div className="mt-4 flex flex-col gap-2.5">
               <button
@@ -1643,7 +1655,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 onClick={onTogglePause}
                 className="w-full rounded-lg bg-[#FACC15] hover:bg-[#FDE047] text-[#09132B] font-display text-lg font-black py-2.5 cursor-pointer transition-colors"
               >
-                RESUME GAME
+                CLOSE MENU
               </button>
               <button
                 type="button"

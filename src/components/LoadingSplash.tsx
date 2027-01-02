@@ -1,13 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { LOADING_TIPS } from '../game/catalog';
+import { LOADING_TIPS, LOCKER_EXTRAS } from '../game/catalog';
 
 interface LoadingSplashProps {
   visible: boolean;
+  loadingScreenId?: string;
 }
 
-export const LoadingSplash: React.FC<LoadingSplashProps> = ({ visible }) => {
+export const LoadingSplash: React.FC<LoadingSplashProps> = ({ visible, loadingScreenId }) => {
   const [progress, setProgress] = useState(14);
   const [tipIndex, setTipIndex] = useState(0);
+
+  const screenDef =
+    LOCKER_EXTRAS.find((i) => i.id === loadingScreenId && i.category === 'loading_screen') ??
+    null;
 
   useEffect(() => {
     if (!visible) return;
@@ -21,19 +26,21 @@ export const LoadingSplash: React.FC<LoadingSplashProps> = ({ visible }) => {
 
   if (!visible) return null;
 
+  const primaryTint = screenDef?.color ?? '#38BDF8';
+  const secondaryTint = screenDef?.secondaryColor ?? '#A855F7';
+
   return (
     <div
       className="fixed inset-0 z-50 flex flex-col justify-between bg-[#081229] text-white overflow-hidden select-none"
       role="status"
       aria-label="Loading Fortnite Battle Royale"
     >
-      {/* Epic sunlit Battle Royale sky & Storm Ring backdrop */}
+      {/* Epic sunlit Battle Royale sky & equipped Loading Screen backdrop */}
       <div className="absolute inset-0 pointer-events-none">
         <div
           className="absolute inset-0"
           style={{
-            background:
-              'radial-gradient(circle at 75% 24%, rgba(56,189,248,0.42), transparent 46%), radial-gradient(circle at 22% 80%, rgba(168,85,247,0.34), transparent 52%), linear-gradient(155deg, #061332 0%, #0F2B6B 52%, #07122B 100%)',
+            background: `radial-gradient(circle at 75% 24%, ${primaryTint}66, transparent 48%), radial-gradient(circle at 22% 80%, ${secondaryTint}55, transparent 54%), linear-gradient(155deg, #061332 0%, #0F2B6B 52%, #07122B 100%)`,
           }}
         />
         <div

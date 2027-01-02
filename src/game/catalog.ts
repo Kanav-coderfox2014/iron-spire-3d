@@ -12,7 +12,13 @@ import {
   PickaxeId,
   PlayerProfile,
   RarityTier,
+  ShopBundleDef,
+  SkinBodyType,
+  SkinFaceAccessory,
+  SkinHairStyle,
+  SkinHeadwear,
   SkinId,
+  SkinOutfitStyle,
   WholeSkinDef,
 } from './types';
 
@@ -164,7 +170,7 @@ export const LOADING_TIPS: string[] = [
   'Press [SPACE] over a POI to jump from the Battle Bus and deploy your Glider!',
   'Everyone starts empty-handed with just a Pickaxe [1] — search Chests & buildings for weapons!',
   'Hit trees, boulders, and crates with your Pickaxe [1] to harvest Wood, Brick, and Metal.',
-  'Press [Q] or [B] in Battle Royale & Reload to snap Walls, Floors, Stairs, and Cones.',
+  'Press [B] for Build Mode, [Z/X/F/G] to instant-build, [Q] to Fire, and [C] to Aim.',
   'Drink Mini Shields first (up to 50 Shield), then pop a Big Shield Potion to reach 100 Shield!',
   'In Reload mode, automatic sky-drop Reboots keep bringing you back while Reboots are active!',
 ];
@@ -413,6 +419,59 @@ export const SKIN_CATALOG: WholeSkinDef[] = [
   { id: 'shop_ice_king', name: 'The Ice King', rarity: 'legendary', vbucksPrice: 2000, primary: '#1E3A8A', secondary: '#0F172A', accent: '#38BDF8', skinTone: '#0EA5E9', hairColor: '#BAE6FD', eyeColor: '#7DD3FC', desc: 'Ruler of Polar Peak encased in frost-forged armor.' },
   { id: 'shop_dark_bomber', name: 'Dark Bomber', rarity: 'rare', vbucksPrice: 1200, primary: '#2E1065', secondary: '#A855F7', accent: '#EC4899', skinTone: '#7E22CE', hairColor: '#C084FC', eyeColor: '#F472B6', desc: 'Cube-corrupted bomber glowing with Kevin energy.' },
   { id: 'shop_slurp_leviathan', name: 'Slurp Leviathan', rarity: 'epic', vbucksPrice: 1600, primary: '#0284C7', secondary: '#0F172A', accent: '#22D3EE', skinTone: '#38BDF8', hairColor: '#06B6D4', eyeColor: '#E0F2FE', desc: 'Pressurized aquatic tank powered by pure Slurp juice.' },
+  // --- EXTRA NEW SHOP-EXCLUSIVE SKINS ---
+  { id: 'shop_arctic_assassin', name: 'Arctic Assassin', rarity: 'rare', vbucksPrice: 1200, primary: '#F8FAFC', secondary: '#334155', accent: '#38BDF8', skinTone: '#F1C19B', hairColor: '#0F172A', eyeColor: '#0EA5E9', desc: 'Tundra covert operative clad in crisp white winter camo.' },
+  { id: 'shop_neon_brawler', name: 'Neon Brawler', rarity: 'epic', vbucksPrice: 1500, primary: '#EC4899', secondary: '#0F172A', accent: '#22D3EE', skinTone: '#D69B74', hairColor: '#F472B6', eyeColor: '#22D3EE', desc: 'Street champion lighting up Neo Tilted in glow-trim armor.' },
+  { id: 'shop_disco_diva', name: 'Disco Diva', rarity: 'epic', vbucksPrice: 1500, primary: '#A855F7', secondary: '#FACC15', accent: '#F472B6', skinTone: '#C88D66', hairColor: '#1E1B4B', eyeColor: '#FACC15', desc: 'Mirror-ball superstar dazzling every Victory stage.' },
+  { id: 'shop_samurai_jackal', name: 'Samurai Jackal', rarity: 'legendary', vbucksPrice: 2000, primary: '#1E293B', secondary: '#F59E0B', accent: '#EF4444', skinTone: '#D97706', hairColor: '#18181B', eyeColor: '#FACC15', desc: 'Gilded desert ronin with forged jackal kabuto helm.' },
+  { id: 'shop_banana_split', name: 'Frozen Peely', rarity: 'epic', vbucksPrice: 1500, primary: '#38BDF8', secondary: '#0284C7', accent: '#FDE047', skinTone: '#7DD3FC', hairColor: '#0EA5E9', eyeColor: '#0F172A', desc: 'Chilled ice-blue Agent Peely variant fresh from Polar Peak.' },
+  { id: 'shop_midnight_ops', name: 'Midnight Ops', rarity: 'rare', vbucksPrice: 1200, primary: '#09090B', secondary: '#312E81', accent: '#60A5FA', skinTone: '#E8B691', hairColor: '#111827', eyeColor: '#38BDF8', desc: 'Shadow stealth soldier equipped for late-night drops.' },
+  // --- NEW BATTLE PASS EXCLUSIVE SKINS (Never in Shop!) ---
+  { id: 'bp_frost_valkyrie', name: 'Frost Valkyrie', rarity: 'legendary', vbucksPrice: 0, passTier: 8, primary: '#0284C7', secondary: '#E0F2FE', accent: '#38BDF8', skinTone: '#E2E8F0', hairColor: '#BAE6FD', eyeColor: '#0EA5E9', desc: 'Crystalline winter warrior forged in the 2027 blizzard.' },
+  { id: 'bp_aurora_fox', name: 'Aurora Fox', rarity: 'epic', vbucksPrice: 0, passTier: 12, primary: '#0F766E', secondary: '#1E1B4B', accent: '#34D399', skinTone: '#F1C19B', hairColor: '#5EEAD4', eyeColor: '#22D3EE', desc: 'Northern-lights scout wearing a glowing kitsune visor.' },
+  { id: 'bp_polar_knight', name: 'Polar Knight', rarity: 'epic', vbucksPrice: 0, passTier: 16, primary: '#334155', secondary: '#BAE6FD', accent: '#7DD3FC', skinTone: '#94A3B8', hairColor: '#F8FAFC', eyeColor: '#38BDF8', desc: 'Glacier-plated sentinel guarding Frosty Flights.' },
+  { id: 'bp_ember_ronin', name: 'Ember Ronin', rarity: 'legendary', vbucksPrice: 0, passTier: 22, primary: '#991B1B', secondary: '#18181B', accent: '#F97316', skinTone: '#D69B74', hairColor: '#09090B', eyeColor: '#FB923C', desc: 'Flame-wreathed wanderer carrying twin cinder blades.' },
+  { id: 'bp_chrome_vanguard', name: 'Chrome Vanguard', rarity: 'mythic', vbucksPrice: 0, passTier: 36, primary: '#CBD5E1', secondary: '#1E293B', accent: '#FACC15', skinTone: '#E2E8F0', hairColor: '#FFFFFF', eyeColor: '#FDE047', desc: 'Liquid-chrome apex champion of the New Year Pass.' },
+  { id: 'bp_cyber_reaper', name: 'Cyber Reaper', rarity: 'legendary', vbucksPrice: 0, passTier: 10, primary: '#0F172A', secondary: '#4C1D95', accent: '#E879F9', skinTone: '#94A3B8', hairColor: '#0F172A', eyeColor: '#F472B6', desc: 'Synthwave hunter phase-shifting through Neo Tilted.' },
+  { id: 'bp_neon_lynx', name: 'Neon Lynx', rarity: 'epic', vbucksPrice: 0, passTier: 14, primary: '#18181B', secondary: '#22D3EE', accent: '#EC4899', skinTone: '#E8B691', hairColor: '#111827', eyeColor: '#22D3EE', desc: 'High-agility armored feline suit built for zero-build rushes.' },
+  { id: 'bp_void_stalker', name: 'Void Stalker', rarity: 'legendary', vbucksPrice: 0, passTier: 24, primary: '#2E1065', secondary: '#09090B', accent: '#A855F7', skinTone: '#4C1D95', hairColor: '#C084FC', eyeColor: '#E879F9', desc: 'Shadow rogue born straight out of the Zero Point rift.' },
+  { id: 'bp_sakura_ninja', name: 'Sakura Ninja', rarity: 'mythic', vbucksPrice: 0, passTier: 36, primary: '#DB2777', secondary: '#1E1B4B', accent: '#FCE7F3', skinTone: '#F1C19B', hairColor: '#F472B6', eyeColor: '#FDE047', desc: 'Blossom-storm shinobi crowned master of the Rift Pass.' },
+  { id: 'bp_jade_monk', name: 'Jade Monk', rarity: 'rare', vbucksPrice: 0, passTier: 1, primary: '#059669', secondary: '#064E3B', accent: '#FACC15', skinTone: '#D69B74', hairColor: '#111827', eyeColor: '#34D399', desc: 'Serene martial defender channeling emerald Storm spirit.' },
+  { id: 'bp_solar_titan', name: 'Solar Titan', rarity: 'legendary', vbucksPrice: 0, passTier: 5, primary: '#D97706', secondary: '#78350F', accent: '#FEF08A', skinTone: '#B45309', hairColor: '#FDE047', eyeColor: '#FFFFFF', desc: 'Sun-forged juggernaut blazing across the island.' },
+  { id: 'bp_thunder_wolf', name: 'Thunder Wolf', rarity: 'epic', vbucksPrice: 0, passTier: 8, primary: '#1E3A8A', secondary: '#0F172A', accent: '#38BDF8', skinTone: '#64748B', hairColor: '#334155', eyeColor: '#7DD3FC', desc: 'Lightning-charged pack alpha hunting the safe zone.' },
+  { id: 'bp_coral_captain', name: 'Coral Captain', rarity: 'rare', vbucksPrice: 0, passTier: 11, primary: '#06B6D4', secondary: '#155E75', accent: '#FB7185', skinTone: '#F1C19B', hairColor: '#F97316', eyeColor: '#0EA5E9', desc: 'Swashbuckling island sailor commanding the tide.' },
+  { id: 'bp_magma_lord', name: 'Magma Lord', rarity: 'legendary', vbucksPrice: 0, passTier: 15, primary: '#7C2D12', secondary: '#09090B', accent: '#FB923C', skinTone: '#451A03', hairColor: '#F97316', eyeColor: '#FACC15', desc: 'Volcanic sovereign glowing with molten lava seams.' },
+  { id: 'bp_starlight_sage', name: 'Starlight Sage', rarity: 'epic', vbucksPrice: 0, passTier: 18, primary: '#312E81', secondary: '#1E1B4B', accent: '#A5B4FC', skinTone: '#E8B691', hairColor: '#E0E7FF', eyeColor: '#818CF8', desc: 'Mystic astronomer mapping every Storm rotation.' },
+  { id: 'bp_phantom_ace', name: 'Phantom Ace', rarity: 'epic', vbucksPrice: 0, passTier: 21, primary: '#374151', secondary: '#111827', accent: '#F43F5E', skinTone: '#E2E8F0', hairColor: '#18181B', eyeColor: '#FB7185', desc: 'High-stakes wildcard dropping silently from the Bus.' },
+  { id: 'bp_prism_diver', name: 'Prism Diver', rarity: 'rare', vbucksPrice: 0, passTier: 24, primary: '#0EA5E9', secondary: '#7C3AED', accent: '#2DD4BF', skinTone: '#C88D66', hairColor: '#38BDF8', eyeColor: '#F472B6', desc: 'Deep-reef explorer clad in shimmering holographic gear.' },
+  { id: 'bp_obsidian_king', name: 'Obsidian King', rarity: 'legendary', vbucksPrice: 0, passTier: 27, primary: '#09090B', secondary: '#27272A', accent: '#FACC15', skinTone: '#18181B', hairColor: '#09090B', eyeColor: '#FDE047', desc: 'Dark-stone monarch forged beneath the Citadel.' },
+  { id: 'bp_lunar_oracle', name: 'Lunar Oracle', rarity: 'epic', vbucksPrice: 0, passTier: 30, primary: '#4338CA', secondary: '#0F172A', accent: '#E0E7FF', skinTone: '#F1C19B', hairColor: '#C7D2FE', eyeColor: '#A5B4FC', desc: 'Silver-moon seer guiding her squad to Victory.' },
+  { id: 'bp_tempest_rider', name: 'Tempest Rider', rarity: 'legendary', vbucksPrice: 0, passTier: 33, primary: '#0891B2', secondary: '#1E293B', accent: '#F472B6', skinTone: '#D69B74', hairColor: '#0F172A', eyeColor: '#22D3EE', desc: 'Storm-chasing sky pilot surfing hurricane updrafts.' },
+  { id: 'bp_hyper_dj', name: 'Hyper DJ', rarity: 'mythic', vbucksPrice: 0, passTier: 36, primary: '#9333EA', secondary: '#0F172A', accent: '#FDE047', skinTone: '#C88D66', hairColor: '#FACC15', eyeColor: '#38BDF8', desc: 'Tier-max festival icon bringing fireworks to every lobby.' },
+  // --- MEGA SHOP WAVE (distinct male & female silhouettes & Featured heroes) ---
+  { id: 'shop_yule_trooper', name: 'Yule Trooper', rarity: 'epic', vbucksPrice: 1500, primary: '#B91C1C', secondary: '#F8FAFC', accent: '#38BDF8', skinTone: '#E5E7EB', hairColor: '#FFFFFF', eyeColor: '#0F172A', desc: 'Festive winter skeleton trooper in crimson santa coat & beard.' },
+  { id: 'shop_beef_boss', name: 'Beef Boss', rarity: 'epic', vbucksPrice: 1500, primary: '#6D28D9', secondary: '#F97316', accent: '#FACC15', skinTone: '#D97706', hairColor: '#FACC15', eyeColor: '#111827', desc: 'Iconic Durrr Burger mascot in purple chef jacket & orange apron.' },
+  { id: 'shop_dread_fate', name: 'Dread Fate', rarity: 'legendary', vbucksPrice: 1800, primary: '#1E1B4B', secondary: '#581C87', accent: '#E879F9', skinTone: '#C4B5FD', hairColor: '#3B0764', eyeColor: '#E879F9', desc: 'Hooded shadow sorceress cloaked in violet rift energy.' },
+  { id: 'shop_bunny_brawler', name: 'Bunny Brawler', rarity: 'epic', vbucksPrice: 1500, primary: '#F8FAFC', secondary: '#EC4899', accent: '#F9A8D4', skinTone: '#F1C19B', hairColor: '#EC4899', eyeColor: '#2563EB', desc: 'High-energy pastel bunny raider with twin ears & pink armor.' },
+  { id: 'shop_beach_bomber', name: 'Beach Bomber', rarity: 'rare', vbucksPrice: 1200, primary: '#EC4899', secondary: '#38BDF8', accent: '#FDE047', skinTone: '#E9B994', hairColor: '#F472B6', eyeColor: '#0EA5E9', desc: 'Sun-soaked island legend sporting shades & bright boardwalk cap.' },
+  { id: 'shop_calamity', name: 'Calamity', rarity: 'legendary', vbucksPrice: 1800, primary: '#18181B', secondary: '#7C3AED', accent: '#F59E0B', skinTone: '#C88D66', hairColor: '#111827', eyeColor: '#FACC15', desc: 'Wild West outlaw in long dark duster coat & golden buckle.' },
+  { id: 'shop_nova_astro', name: 'Nova Astronaut', rarity: 'epic', vbucksPrice: 1500, primary: '#E2E8F0', secondary: '#1E3A8A', accent: '#F97316', skinTone: '#E8B691', hairColor: '#38BDF8', eyeColor: '#F97316', desc: 'Starlight voyager wearing a full mirrored orbital visor.' },
+  { id: 'shop_blackheart', name: 'Captain Blackheart', rarity: 'legendary', vbucksPrice: 2000, primary: '#7F1D1D', secondary: '#0F172A', accent: '#FACC15', skinTone: '#D69B74', hairColor: '#1F2937', eyeColor: '#FDE047', desc: 'Cursed buccaneer captain rocking eyepatch, beard & gold trim.' },
+  { id: 'shop_magnus_viking', name: 'Magnus', rarity: 'legendary', vbucksPrice: 2000, primary: '#475569', secondary: '#78350F', accent: '#38BDF8', skinTone: '#E8B38B', hairColor: '#92400E', eyeColor: '#38BDF8', desc: 'Fierce northern warlord in horned helm & fur-lined coat.' },
+  { id: 'shop_golden_lynx', name: 'Golden Lynx', rarity: 'mythic', vbucksPrice: 2000, primary: '#F59E0B', secondary: '#18181B', accent: '#FEF08A', skinTone: '#F1C19B', hairColor: '#FACC15', eyeColor: '#22D3EE', desc: 'Sleek 24K feline covert suit gleaming with golden cat ears.' },
+  { id: 'shop_street_skater', name: 'Street Skater', rarity: 'rare', vbucksPrice: 1200, primary: '#0EA5E9', secondary: '#0F172A', accent: '#4ADE80', skinTone: '#D69B74', hairColor: '#111827', eyeColor: '#22C55E', desc: 'Rooftop shredder with oversized hoodie, headphones & shades.' },
+  { id: 'shop_sakura_queen', name: 'Sakura Queen', rarity: 'mythic', vbucksPrice: 2000, primary: '#BE185D', secondary: '#FCE7F3', accent: '#FACC15', skinTone: '#F5D0C5', hairColor: '#F472B6', eyeColor: '#FDE047', desc: 'Royal blossom monarch wearing flowing robes & golden crown.' },
+  // Sweaty Skins (competitive arena icons!)
+  { id: 'sweat_joltara', name: 'Joltara (Sweat)', rarity: 'legendary', vbucksPrice: 1800, primary: '#09090B', secondary: '#18181B', accent: '#27272A', skinTone: '#E8B896', hairColor: '#F1F5F9', eyeColor: '#FFFFFF', sweaty: true, desc: 'Ultra-clean all-black competitive superhero suit built for zero distractions.' },
+  { id: 'sweat_backlash', name: 'Backlash', rarity: 'legendary', vbucksPrice: 1800, primary: '#F8FAFC', secondary: '#E2E8F0', accent: '#38BDF8', skinTone: '#D69B74', hairColor: '#111827', eyeColor: '#38BDF8', sweaty: true, desc: 'Crisp all-white arena superhero build with glowing cyan eyes.' },
+  { id: 'sweat_surf_witch', name: 'Surf Witch', rarity: 'epic', vbucksPrice: 1200, primary: '#0F172A', secondary: '#F43F5E', accent: '#FACC15', skinTone: '#F4D0B5', hairColor: '#F8FAFC', eyeColor: '#EC4899', sweaty: true, desc: 'Fan-favorite tournament goth beach look with twin tails & shades.' },
+  { id: 'sweat_focus', name: 'Focus', rarity: 'rare', vbucksPrice: 1200, primary: '#DC2626', secondary: '#09090B', accent: '#F8FAFC', skinTone: '#E5B89A', hairColor: '#111827', eyeColor: '#38BDF8', sweaty: true, desc: 'Lean crimson & obsidian ninja runner favored by piece-control pros.' },
+  { id: 'sweat_mogul_master', name: 'Mogul Master', rarity: 'epic', vbucksPrice: 1500, primary: '#2563EB', secondary: '#0F172A', accent: '#38BDF8', skinTone: '#F1C19B', hairColor: '#1E293B', eyeColor: '#67E8F9', sweaty: true, desc: 'Classic competitive alpine ski suit with bright blue visor goggles.' },
+  { id: 'sweat_par_patroller', name: 'Par Patroller', rarity: 'uncommon', vbucksPrice: 800, primary: '#16A34A', secondary: '#F8FAFC', accent: '#FACC15', skinTone: '#EDB99A', hairColor: '#7C2D12', eyeColor: '#22C55E', sweaty: true, desc: 'Clean minimalist green golf polo & cap — a true Cash Cup classic.' },
+  { id: 'sweat_zadie', name: 'Zadie', rarity: 'rare', vbucksPrice: 1200, primary: '#78716C', secondary: '#1C1917', accent: '#F59E0B', skinTone: '#C88D68', hairColor: '#1C1917', eyeColor: '#FACC15', sweaty: true, desc: 'Tactical hooded skirmisher worn by relentless box-fight grinders.' },
+  { id: 'sweat_dynamo', name: 'Dynamo', rarity: 'rare', vbucksPrice: 1200, primary: '#EC4899', secondary: '#2DD4BF', accent: '#FACC15', skinTone: '#D69B74', hairColor: '#111827', eyeColor: '#FDE047', sweaty: true, desc: 'Iconic pink & teal luchador sweat skin feared in every endgame.' },
+  { id: 'sweat_shadow_midas', name: 'Phantom Suit', rarity: 'legendary', vbucksPrice: 1600, primary: '#111827', secondary: '#030712', accent: '#A855F7', skinTone: '#E2E8F0', hairColor: '#94A3B8', eyeColor: '#C084FC', sweaty: true, desc: 'Razor-sharp stealth tuxedo drenched in dark violet glow.' },
+  { id: 'sweat_travis_ace', name: 'Striker Sweat', rarity: 'rare', vbucksPrice: 1200, primary: '#09090B', secondary: '#10B981', accent: '#34D399', skinTone: '#8D5524', hairColor: '#111827', eyeColor: '#34D399', sweaty: true, desc: 'Midnight & neon-mint soccer tryhard jersey built for cranking 90s.' },
 ];
 
 export const PICKAXES: PickaxeDef[] = [
@@ -486,6 +545,13 @@ export const PICKAXES: PickaxeDef[] = [
   { id: 'px_minty_axe', name: 'Merry Mint Axe', rarity: 'rare', vbucksPrice: 800, headColor: '#10B981', accentColor: '#34D399', desc: 'Mint-glowing collector harvesting tool.' },
   { id: 'px_harley_hitter', name: 'Harley Hitter', rarity: 'rare', vbucksPrice: 800, headColor: '#78350F', accentColor: '#EC4899', desc: 'Graffiti-wrapped wooden slugger built for fast swings.' },
   { id: 'px_ice_breaker', name: 'Ice Breaker', rarity: 'uncommon', vbucksPrice: 500, headColor: '#94A3B8', accentColor: '#38BDF8', desc: 'Classic compact tactical shovel favored by pros.' },
+  { id: 'px_aurora_glaive', name: 'Aurora Glaive', rarity: 'epic', vbucksPrice: 0, headColor: '#34D399', accentColor: '#38BDF8', desc: 'Northern-lights crystal polearm forged in January.' },
+  { id: 'px_lunar_scythe', name: 'Lunar Scythe', rarity: 'legendary', vbucksPrice: 0, headColor: '#C7D2FE', accentColor: '#A855F7', desc: 'Crescent-moon energy blade humming with rift power.' },
+  { id: 'px_solar_halberd', name: 'Solar Halberd', rarity: 'mythic', vbucksPrice: 0, headColor: '#F59E0B', accentColor: '#FEF08A', desc: 'Radiant sun-forged halberd of the Golden Empire.' },
+  { id: 'px_branch_basher', name: 'Branch Basher', rarity: 'epic', vbucksPrice: 1200, headColor: '#166534', accentColor: '#FACC15', desc: 'Festive pine-bough basher strung with glowing ornaments.' },
+  { id: 'px_patty_whacker', name: 'Patty Whacker', rarity: 'uncommon', vbucksPrice: 500, headColor: '#CBD5E1', accentColor: '#F97316', desc: 'Heavy stainless grill spatula straight from Durrr Burger.' },
+  { id: 'px_crimson_scythe', name: 'Crimson Scythe', rarity: 'legendary', vbucksPrice: 1200, headColor: '#DC2626', accentColor: '#111827', desc: 'Razor-edged scarlet harvester humming with dark energy.' },
+  { id: 'px_cyber_blade', name: 'Cyber Katana', rarity: 'epic', vbucksPrice: 1000, headColor: '#22D3EE', accentColor: '#EC4899', desc: 'Holographic plasma edge forged in Neo Tilted.' },
 ];
 
 export const GLIDERS: GliderDef[] = [
@@ -559,6 +625,16 @@ export const GLIDERS: GliderDef[] = [
   { id: 'gl_slurp_blimp', name: 'Slurp Dirigible', rarity: 'epic', vbucksPrice: 1200, wingColor: '#0284C7', trimColor: '#4ADE80', desc: 'Oversized Slurp-filled balloon floating over POIs.' },
   { id: 'gl_shadow_dragon', name: 'Obsidian Wyvern', rarity: 'legendary', vbucksPrice: 1500, wingColor: '#0F172A', trimColor: '#A855F7', desc: 'Shadow-forged wing span glowing with violet runes.' },
   { id: 'gl_sakura_petal', name: 'Sakura Blossom Sail', rarity: 'rare', vbucksPrice: 800, wingColor: '#F472B6', trimColor: '#FCE7F3', desc: 'Springtime canopy drifting on pink petals.' },
+  // --- MORE BP & SHOP GLIDERS ---
+  { id: 'gl_aurora_phoenix', name: 'Aurora Phoenix', rarity: 'legendary', vbucksPrice: 0, wingColor: '#10B981', trimColor: '#38BDF8', desc: 'Glowing northern-lights phoenix glider.' },
+  { id: 'gl_solar_jet', name: 'Solar Flare Jet', rarity: 'mythic', vbucksPrice: 0, wingColor: '#D97706', trimColor: '#FEF08A', desc: 'Blazing golden wing-jet streaking down from the Bus.' },
+  { id: 'gl_lunar_kite', name: 'Lunar Crescent Kite', rarity: 'epic', vbucksPrice: 0, wingColor: '#4338CA', trimColor: '#E0E7FF', desc: 'Silver night-sky sail glowing with starlight.' },
+  { id: 'gl_magma_wing', name: 'Magma Wyvern', rarity: 'legendary', vbucksPrice: 1500, wingColor: '#991B1B', trimColor: '#FB923C', desc: 'Volcanic dragon wings forged in molten lava.' },
+  { id: 'gl_disco_cloud', name: 'Disco Party Cloud', rarity: 'epic', vbucksPrice: 1200, wingColor: '#A855F7', trimColor: '#FACC15', desc: 'Floating mirror-ball cloud blasting victory beats.' },
+  { id: 'gl_void_glider', name: 'Void Manta', rarity: 'legendary', vbucksPrice: 1500, wingColor: '#2E1065', trimColor: '#E879F9', desc: 'Deep-space manta sailing effortlessly through the Storm.' },
+  { id: 'gl_flying_saucer', name: 'Flying Saucer', rarity: 'epic', vbucksPrice: 1200, wingColor: '#F97316', trimColor: '#EF4444', desc: 'Double-tray Durrr Burger hovering glider loaded with condiments.' },
+  { id: 'gl_star_cruiser', name: 'Star Cruiser', rarity: 'legendary', vbucksPrice: 1500, wingColor: '#0EA5E9', trimColor: '#FDE047', desc: 'Sleek orbital shuttle blazing through the cloud deck.' },
+  { id: 'gl_crystal_wings', name: 'Crystal Wings', rarity: 'mythic', vbucksPrice: 1600, wingColor: '#E879F9', trimColor: '#38BDF8', desc: 'Refracting prismatic wings shimmering with rift light.' },
 ];
 
 export const LOCKER_EXTRAS: CosmeticItemDef[] = [
@@ -603,6 +679,13 @@ export const LOCKER_EXTRAS: CosmeticItemDef[] = [
   { id: 'kicks_peely_slip', name: 'Peely Slip-Ons', category: 'kicks', vbucksPrice: 500, rarity: 'rare', color: '#FACC15', secondaryColor: '#713F12', desc: 'Fresh yellow banana-peel lounge slippers.' },
   { id: 'kicks_storm_jays', name: 'Storm Lightning Jays', category: 'kicks', vbucksPrice: 800, rarity: 'epic', color: '#7C3AED', secondaryColor: '#E879F9', desc: 'Electric purple kicks crackling with Storm energy.' },
   { id: 'kicks_zero_carbon', name: 'Zero Point Carbon Kicks', category: 'kicks', vbucksPrice: 900, rarity: 'legendary', color: '#0F172A', secondaryColor: '#22D3EE', desc: 'Stealth matte-black tech runners with cyan air soles.' },
+  // --- MORE BP & SHOP KICKS ---
+  { id: 'kicks_frost_force', name: 'Frost Force 1s', category: 'kicks', vbucksPrice: 0, rarity: 'epic', color: '#E0F2FE', secondaryColor: '#0284C7', desc: 'Icy crystal-sole high-tops exclusive to the Battle Pass.' },
+  { id: 'kicks_aurora_glides', name: 'Aurora Pulse Runners', category: 'kicks', vbucksPrice: 0, rarity: 'legendary', color: '#10B981', secondaryColor: '#1E1B4B', desc: 'Northern-lights knit sneakers with glowing green soles.' },
+  { id: 'kicks_neon_drift', name: 'Neon Drift Dunks', category: 'kicks', vbucksPrice: 800, rarity: 'epic', color: '#EC4899', secondaryColor: '#22D3EE', desc: 'Electric pink-and-cyan court dunks for Neo Tilted.' },
+  { id: 'kicks_magma_step', name: 'Magma Stomp Boots', category: 'kicks', vbucksPrice: 0, rarity: 'legendary', color: '#EA580C', secondaryColor: '#18181B', desc: 'Molten lava-cracked boots radiating fiery heat.' },
+  { id: 'kicks_royal_crown', name: 'Royal Crown High-Tops', category: 'kicks', vbucksPrice: 900, rarity: 'legendary', color: '#FACC15', secondaryColor: '#7C3AED', desc: 'Champion gold-and-violet luxury sneakers.' },
+  { id: 'kicks_sakura_lows', name: 'Sakura Blossom Lows', category: 'kicks', vbucksPrice: 700, rarity: 'rare', color: '#F472B6', secondaryColor: '#FFFFFF', desc: 'Crisp pink-petal low-tops for clean landings.' },
 
   // Cocktails & Party Drinks!
   { id: 'ck_none', name: 'No Drink Charm', category: 'cocktail', vbucksPrice: 0, rarity: 'common', color: '#64748B', desc: 'Standard belt slot.' },
@@ -614,6 +697,23 @@ export const LOCKER_EXTRAS: CosmeticItemDef[] = [
   { id: 'ck_shield_cooler', name: 'Shield Surge Cooler', category: 'cocktail', vbucksPrice: 300, rarity: 'uncommon', color: '#0EA5E9', secondaryColor: '#BAE6FD', desc: 'Chilled electric-blue refresher for long rotations.' },
   { id: 'ck_peely_colada', name: 'Peely Colada', category: 'cocktail', vbucksPrice: 500, rarity: 'epic', color: '#FDE047', secondaryColor: '#FB923C', desc: 'Tropical banana-pineapple island beach drink with umbrella.' },
   { id: 'ck_sakura_tea', name: 'Sakura Rift Tea', category: 'cocktail', vbucksPrice: 400, rarity: 'rare', color: '#F472B6', secondaryColor: '#FCE7F3', desc: 'Fragrant iced blossom tea steeped at Sakura Citadel.' },
+  // --- MORE BP & SHOP COCKTAILS ---
+  { id: 'ck_new_year_spark', name: '2027 Midnight Spark', category: 'cocktail', vbucksPrice: 0, rarity: 'mythic', color: '#FDE047', secondaryColor: '#A855F7', desc: 'Festive golden New Year fizz bursting with confetti!' },
+  { id: 'ck_frost_mint', name: 'Arctic Mint Fizz', category: 'cocktail', vbucksPrice: 0, rarity: 'rare', color: '#38BDF8', secondaryColor: '#E0F2FE', desc: 'Frosty peppermint Slurp refresher exclusive to the Pass.' },
+  { id: 'ck_solar_punch', name: 'Solar Flare Punch', category: 'cocktail', vbucksPrice: 0, rarity: 'epic', color: '#F97316', secondaryColor: '#FACC15', desc: 'Fiery citrus punch glowing with sunlit energy.' },
+  { id: 'ck_rift_boba', name: 'Galaxy Rift Boba', category: 'cocktail', vbucksPrice: 500, rarity: 'epic', color: '#7C3AED', secondaryColor: '#22D3EE', desc: 'Cosmic swirling berry milk tea with glowing pearls.' },
+  { id: 'ck_coral_splash', name: 'Coral Sunset Mocktail', category: 'cocktail', vbucksPrice: 400, rarity: 'rare', color: '#FB7185', secondaryColor: '#FDE047', desc: 'Layered beach sunset drink garnished with pineapple.' },
+  { id: 'ck_emerald_tonic', name: 'Emerald Loot Tonic', category: 'cocktail', vbucksPrice: 400, rarity: 'rare', color: '#10B981', secondaryColor: '#A3E635', desc: 'Fizzy green kiwi-lime shield tonic.' },
+
+  // Loading Screens!
+  { id: 'ls_island_drop', name: 'Classic Bus Drop', category: 'loading_screen', vbucksPrice: 0, rarity: 'common', color: '#1D4ED8', secondaryColor: '#38BDF8', desc: 'Default Battle Bus flying over the Emerald Island.' },
+  { id: 'ls_new_year_2027', name: 'Happy New Year 2027', category: 'loading_screen', vbucksPrice: 0, rarity: 'legendary', color: '#4C1D95', secondaryColor: '#FACC15', desc: 'Fireworks lighting up Tilted Towers at midnight 2027!' },
+  { id: 'ls_frost_citadel', name: 'Frost Citadel Siege', category: 'loading_screen', vbucksPrice: 0, rarity: 'epic', color: '#0284C7', secondaryColor: '#E0F2FE', desc: 'Frost Valkyrie & Polar Knight defending the icy keep.' },
+  { id: 'ls_rift_horizon', name: 'Rift Horizon', category: 'loading_screen', vbucksPrice: 0, rarity: 'epic', color: '#6D28D9', secondaryColor: '#EC4899', desc: 'Electric purple rift splitting open over Neo Tilted.' },
+  { id: 'ls_shadow_dojo', name: 'Sakura Shadow Dojo', category: 'loading_screen', vbucksPrice: 0, rarity: 'legendary', color: '#BE185D', secondaryColor: '#1E1B4B', desc: 'Petals drifting past Sakura Ninja before final circle.' },
+  { id: 'ls_golden_empire', name: 'Solar Empire Throne', category: 'loading_screen', vbucksPrice: 0, rarity: 'legendary', color: '#B45309', secondaryColor: '#FEF08A', desc: 'Solar Titan overlooking a golden sunset Victory.' },
+  { id: 'ls_lunar_eclipse', name: 'Lunar Eclipse Drop', category: 'loading_screen', vbucksPrice: 0, rarity: 'epic', color: '#312E81', secondaryColor: '#C7D2FE', desc: 'Squad gliding silently beneath the glowing crescent moon.' },
+  { id: 'ls_loot_llama', name: 'Supply Llama Fiesta', category: 'loading_screen', vbucksPrice: 300, rarity: 'rare', color: '#06B6D4', secondaryColor: '#F472B6', desc: 'Shop-exclusive colorful Supply Llama art print.' },
 ];
 
 export const EMOTES: Array<{ id: EmoteId; name: string; rarity: RarityTier; vbucksPrice: number; desc: string }> = [
@@ -630,61 +730,108 @@ export const EMOTES: Array<{ id: EmoteId; name: string; rarity: RarityTier; vbuc
   { id: 'em_slurp_toast', name: 'Slurp Toast', rarity: 'rare', vbucksPrice: 300, desc: 'Raise a glowing glass of Slurp Mojito to the squad!' },
   { id: 'em_victory_wave', name: 'Crown Wave', rarity: 'legendary', vbucksPrice: 800, desc: 'Royal Victory Crown salute with golden sparkle burst.' },
   { id: 'em_disco_fever', name: 'Disco Fever', rarity: 'epic', vbucksPrice: 800, desc: '70s spotlight finger-point boogie across the stage.' },
+  // --- NEW BP & SHOP EMOTES ---
+  { id: 'em_new_year_cheers', name: '2027 Confetti Cheers', rarity: 'legendary', vbucksPrice: 0, desc: 'Pop golden fireworks & toast the New Year!' },
+  { id: 'em_snow_angel', name: 'Snow Angel Drop', rarity: 'rare', vbucksPrice: 0, desc: 'Dive back and wave festive snow wings in the lobby.' },
+  { id: 'em_moonwalk', name: 'Zero-G Moonwalk', rarity: 'epic', vbucksPrice: 500, desc: 'Smooth low-gravity glide step backward across the pad.' },
+  { id: 'em_air_guitar', name: 'Storm Air Guitar', rarity: 'epic', vbucksPrice: 500, desc: 'Shred an invisible electric guitar solo with sparks.' },
+  { id: 'em_trophy_lift', name: 'Champion Trophy Lift', rarity: 'legendary', vbucksPrice: 0, desc: 'Hoist a gleaming Victory Cup high above your head.' },
+  { id: 'em_ninja_flip', name: 'Shadow Backflip', rarity: 'epic', vbucksPrice: 0, desc: 'Clean acrobatic mid-air flip landing in ninja stance.' },
+  { id: 'em_hype_dance', name: 'Squad Hype', rarity: 'rare', vbucksPrice: 400, desc: 'High-energy shoot-dance hype routine.' },
+  { id: 'em_party_popper', name: 'Party Popper Boom', rarity: 'uncommon', vbucksPrice: 300, desc: 'Blast a giant colorful confetti cannon forward!' },
+  { id: 'em_laser_pointer', name: 'Rift Laser Wave', rarity: 'rare', vbucksPrice: 400, desc: 'Spin twin glowing cyan light sticks in rhythm.' },
 ];
+
+export const BATTLE_PASS_PRICE_VBUCKS = 1000;
+export const BATTLE_PASS_VBUCKS_RETURN = 1500;
+
+export function getCurrentSeasonId(refDate: Date = new Date()): string {
+  const year = refDate.getFullYear();
+  const monthIdx = refDate.getMonth();
+  return `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
+}
 
 const MONTHLY_PASS_ROTATIONS: Array<{
   title: string;
   subtitle: string;
   themeColor: string;
   accentColor: string;
-  skinIds: [SkinId, SkinId, SkinId, SkinId, SkinId, SkinId, SkinId, SkinId];
+  skinIds: [
+    SkinId, SkinId, SkinId, SkinId, SkinId, SkinId,
+    SkinId, SkinId, SkinId, SkinId, SkinId, SkinId,
+  ];
   pickaxeIds: [PickaxeId, PickaxeId, PickaxeId];
   gliderIds: [GliderId, GliderId, GliderId];
-  backGearIds: [string, string, string];
-  emoteIds: [EmoteId, EmoteId];
+  backGearIds: [string, string];
+  emoteIds: [EmoteId, EmoteId, EmoteId];
+  kicksIds: [string, string];
+  cocktailIds: [string, string];
+  loadingScreenIds: [string, string];
 }> = [
   {
-    title: 'Chapter Legends & Heroes',
-    subtitle: '24 Monthly Tiers · Ramirez, Penny, Agent Peely, Midas, Superman & Iron Man',
+    title: 'New Year Frost & Heroes Pass',
+    subtitle: '12 Exclusive Skins · 1,500 V-Bucks Back · Kicks, Cocktails, Emotes & Loading Screens',
     themeColor: '#6D28D9',
     accentColor: '#FACC15',
-    skinIds: ['stw_commando', 'blue_squire', 'citadel_warden', 'constructor_penny', 'peely', 'midas', 'paragon_cape', 'crimson_vanguard'],
-    pickaxeIds: ['px_tech_hammer', 'px_gold_crow', 'px_ninja_katana'],
-    gliderIds: ['gl_victory_umbrella', 'gl_citadel_sail', 'gl_crimson_jet'],
-    backGearIds: ['bg_bluglo_pack', 'bg_paragon_cape', 'bg_blade_rack'],
-    emoteIds: ['em_hero_pose', 'em_floss'],
+    skinIds: [
+      'stw_commando', 'blue_squire', 'constructor_penny', 'peely',
+      'midas', 'paragon_cape', 'crimson_vanguard', 'bp_frost_valkyrie',
+      'bp_aurora_fox', 'bp_polar_knight', 'bp_ember_ronin', 'bp_chrome_vanguard',
+    ],
+    pickaxeIds: ['px_tech_hammer', 'px_gold_crow', 'px_aurora_glaive'],
+    gliderIds: ['gl_victory_umbrella', 'gl_crimson_jet', 'gl_aurora_phoenix'],
+    backGearIds: ['bg_bluglo_pack', 'bg_paragon_cape'],
+    emoteIds: ['em_new_year_cheers', 'em_snow_angel', 'em_hero_pose'],
+    kicksIds: ['kicks_frost_force', 'kicks_aurora_glides'],
+    cocktailIds: ['ck_new_year_spark', 'ck_frost_mint'],
+    loadingScreenIds: ['ls_new_year_2027', 'ls_frost_citadel'],
   },
   {
-    title: 'Citadel & Rift Champions',
-    subtitle: '24 Monthly Tiers · Mystique, Drift, Galaxy, Helsie & Black Knight',
+    title: 'Rift & Shadow Legends Pass',
+    subtitle: '12 Exclusive Skins · 1,500 V-Bucks Back · Kicks, Cocktails, Emotes & Loading Screens',
     themeColor: '#1D4ED8',
     accentColor: '#38BDF8',
-    skinIds: ['brite_bomber', 'citadel_warden', 'drift', 'azure_mystic', 'raven', 'black_knight', 'omega', 'galaxy'],
+    skinIds: [
+      'brite_bomber', 'citadel_warden', 'drift', 'azure_mystic',
+      'raven', 'black_knight', 'omega', 'galaxy',
+      'bp_cyber_reaper', 'bp_neon_lynx', 'bp_void_stalker', 'bp_sakura_ninja',
+    ],
     pickaxeIds: ['px_slurp_axe', 'px_rainbow_smash', 'px_rift_edge'],
     gliderIds: ['gl_citadel_sail', 'gl_cyber_wing', 'gl_comet_rider'],
-    backGearIds: ['bg_cape_shroud', 'bg_thrusters', 'bg_valkyrie_wings'],
-    emoteIds: ['em_blade_stance', 'em_takel'],
+    backGearIds: ['bg_cape_shroud', 'bg_valkyrie_wings'],
+    emoteIds: ['em_blade_stance', 'em_takel', 'em_ninja_flip'],
+    kicksIds: ['kicks_storm_jays', 'kicks_zero_carbon'],
+    cocktailIds: ['ck_stormberry', 'ck_sakura_tea'],
+    loadingScreenIds: ['ls_rift_horizon', 'ls_shadow_dojo'],
   },
   {
-    title: 'Golden Empire & Nexus War',
-    subtitle: '24 Monthly Tiers · Midas, Agent Peely, Mystique, Superman & Iron Man',
+    title: 'Solar & Lunar Empire Pass',
+    subtitle: '12 Exclusive Skins · 1,500 V-Bucks Back · Kicks, Cocktails, Emotes & Loading Screens',
     themeColor: '#B45309',
     accentColor: '#FDE047',
-    skinIds: ['constructor_penny', 'stw_commando', 'peely', 'midas', 'azure_mystic', 'paragon_cape', 'black_knight', 'crimson_vanguard'],
-    pickaxeIds: ['px_gold_crow', 'px_tech_hammer', 'px_rift_edge'],
-    gliderIds: ['gl_gold_sovereign', 'gl_crimson_jet', 'gl_comet_rider'],
-    backGearIds: ['bg_blade_rack', 'bg_bluglo_pack', 'bg_paragon_cape'],
-    emoteIds: ['em_salute', 'em_hero_pose'],
+    skinIds: [
+      'bp_jade_monk', 'bp_solar_titan', 'bp_thunder_wolf', 'bp_coral_captain',
+      'bp_magma_lord', 'bp_starlight_sage', 'bp_phantom_ace', 'bp_prism_diver',
+      'bp_obsidian_king', 'bp_lunar_oracle', 'bp_tempest_rider', 'bp_hyper_dj',
+    ],
+    pickaxeIds: ['px_ninja_katana', 'px_lunar_scythe', 'px_solar_halberd'],
+    gliderIds: ['gl_gold_sovereign', 'gl_lunar_kite', 'gl_solar_jet'],
+    backGearIds: ['bg_blade_rack', 'bg_thrusters'],
+    emoteIds: ['em_salute', 'em_floss', 'em_trophy_lift'],
+    kicksIds: ['kicks_magma_step', 'kicks_galaxy_runner'],
+    cocktailIds: ['ck_solar_punch', 'ck_midas_fizz'],
+    loadingScreenIds: ['ls_golden_empire', 'ls_lunar_eclipse'],
   },
 ];
 
+// 36 tiers across 6 pages (6 tiers per page), starting from LVL 0 after monthly reset!
 const MONTHLY_LEVEL_REQS = [
-  1, 2, 4, 5,
-  7, 9, 10, 12,
-  14, 16, 17, 19,
-  21, 23, 25, 27,
-  29, 31, 33, 35,
-  36, 38, 39, 40,
+  0, 1, 2, 3, 4, 5,
+  6, 8, 9, 10, 12, 13,
+  14, 16, 17, 18, 20, 21,
+  22, 24, 25, 26, 28, 29,
+  30, 32, 33, 34, 35, 36,
+  37, 38, 39, 40, 42, 45,
 ] as const;
 
 export function getMonthlyBattlePassSeason(
@@ -706,53 +853,76 @@ export function getMonthlyBattlePassSeason(
   const getSkin = (id: SkinId) => SKIN_CATALOG.find((s) => s.id === id) ?? SKIN_CATALOG[0];
   const getPick = (id: PickaxeId) => PICKAXES.find((p) => p.id === id) ?? PICKAXES[0];
   const getGlider = (id: GliderId) => GLIDERS.find((g) => g.id === id) ?? GLIDERS[0];
-  const getBack = (id: string) => LOCKER_EXTRAS.find((b) => b.id === id) ?? LOCKER_EXTRAS[1];
+  const getExtra = (id: string) => LOCKER_EXTRAS.find((b) => b.id === id) ?? LOCKER_EXTRAS[1];
   const getEmote = (id: EmoteId) => EMOTES.find((e) => e.id === id) ?? EMOTES[0];
 
   const s = rot.skinIds.map(getSkin);
   const p = rot.pickaxeIds.map(getPick);
   const g = rot.gliderIds.map(getGlider);
-  const b = rot.backGearIds.map(getBack);
+  const b = rot.backGearIds.map(getExtra);
   const em = rot.emoteIds.map(getEmote);
+  const kk = rot.kicksIds.map(getExtra);
+  const ck = rot.cocktailIds.map(getExtra);
+  const ls = rot.loadingScreenIds.map(getExtra);
 
-  // 24 tiers across 6 pages (4 tiers per page) requiring LVL 1..40
+  // 36 tiers: EXACTLY 12 unique skins + 1,500 V-Bucks back (100+150+200+200+250+250+350)
+  // Plus Pickaxes, Gliders, Back Blings, Emotes, Kicks, Cocktails, and Loading Screens!
   const rawDefs: Array<Omit<BattlePassTierDef, 'tier' | 'page' | 'requiredLevel'>> = [
-    // Page 1
-    { rewardType: 'skin', itemId: s[0].id, name: s[0].name, rarity: s[0].rarity, previewColor: s[0].primary, accentColor: s[0].accent, desc: `Whole Outfit · ${s[0].desc}` },
-    { rewardType: 'vbucks', itemId: `bp_${seasonId}_vb1`, name: '100 V-Bucks', rarity: 'uncommon', vbucksAmount: 100, previewColor: '#38BDF8', accentColor: '#E0F2FE', desc: 'Monthly Battle Pass V-Bucks drop.' },
-    { rewardType: 'backgear', itemId: b[0].id, name: b[0].name, rarity: b[0].rarity, previewColor: b[0].color, accentColor: '#FACC15', desc: `Back Bling · ${b[0].desc}` },
+    // Page 1 (Tiers 1-6)
+    { rewardType: 'skin', itemId: s[0].id, name: s[0].name, rarity: s[0].rarity, previewColor: s[0].primary, accentColor: s[0].accent, desc: `Battle Pass Skin · ${s[0].desc}` },
+    { rewardType: 'vbucks', itemId: `bp_${seasonId}_vb1`, name: '100 V-Bucks', rarity: 'uncommon', vbucksAmount: 100, previewColor: '#38BDF8', accentColor: '#E0F2FE', desc: 'Earn back 1,500 V-Bucks across the Pass!' },
+    { rewardType: 'loading_screen', itemId: ls[0].id, name: ls[0].name, rarity: ls[0].rarity, previewColor: ls[0].color, accentColor: ls[0].secondaryColor ?? '#FACC15', desc: `Loading Screen · ${ls[0].desc}` },
+    { rewardType: 'cocktail', itemId: ck[0].id, name: ck[0].name, rarity: ck[0].rarity, previewColor: ck[0].color, accentColor: ck[0].secondaryColor ?? '#FFFFFF', desc: `Cocktail · ${ck[0].desc}` },
     { rewardType: 'pickaxe', itemId: p[0].id, name: p[0].name, rarity: p[0].rarity, previewColor: p[0].headColor, accentColor: p[0].accentColor, desc: `Pickaxe · ${p[0].desc}` },
-    // Page 2
-    { rewardType: 'skin', itemId: s[1].id, name: s[1].name, rarity: s[1].rarity, previewColor: s[1].primary, accentColor: s[1].accent, desc: `Whole Outfit · ${s[1].desc}` },
+    { rewardType: 'skin', itemId: s[1].id, name: s[1].name, rarity: s[1].rarity, previewColor: s[1].primary, accentColor: s[1].accent, desc: `Battle Pass Skin · ${s[1].desc}` },
+
+    // Page 2 (Tiers 7-12)
     { rewardType: 'emote', itemId: em[0].id, name: em[0].name, rarity: em[0].rarity, previewColor: '#1D4ED8', accentColor: '#FACC15', desc: `Emote · ${em[0].desc}` },
+    { rewardType: 'skin', itemId: s[2].id, name: s[2].name, rarity: s[2].rarity, previewColor: s[2].primary, accentColor: s[2].accent, desc: `Battle Pass Skin · ${s[2].desc}` },
+    { rewardType: 'kicks', itemId: kk[0].id, name: kk[0].name, rarity: kk[0].rarity, previewColor: kk[0].color, accentColor: kk[0].secondaryColor ?? '#FFFFFF', desc: `Kicks · ${kk[0].desc}` },
     { rewardType: 'glider', itemId: g[0].id, name: g[0].name, rarity: g[0].rarity, previewColor: g[0].wingColor, accentColor: g[0].trimColor, desc: `Glider · ${g[0].desc}` },
-    { rewardType: 'vbucks', itemId: `bp_${seasonId}_vb2`, name: '150 V-Bucks', rarity: 'rare', vbucksAmount: 150, previewColor: '#0284C7', accentColor: '#BAE6FD', desc: 'Spend in the Item Shop on Skins & Gear.' },
-    // Page 3
-    { rewardType: 'skin', itemId: s[2].id, name: s[2].name, rarity: s[2].rarity, previewColor: s[2].primary, accentColor: s[2].accent, desc: `Whole Outfit · ${s[2].desc}` },
-    { rewardType: 'backgear', itemId: b[1].id, name: b[1].name, rarity: b[1].rarity, previewColor: b[1].color, accentColor: '#FDE047', desc: `Back Bling · ${b[1].desc}` },
-    { rewardType: 'vbucks', itemId: `bp_${seasonId}_vb3`, name: '150 V-Bucks', rarity: 'rare', vbucksAmount: 150, previewColor: '#0284C7', accentColor: '#E0F2FE', desc: 'Monthly V-Bucks progression reward.' },
-    { rewardType: 'skin', itemId: s[3].id, name: s[3].name, rarity: s[3].rarity, previewColor: s[3].primary, accentColor: s[3].accent, desc: `Whole Outfit · ${s[3].desc}` },
-    // Page 4
-    { rewardType: 'pickaxe', itemId: p[1].id, name: p[1].name, rarity: p[1].rarity, previewColor: p[1].headColor, accentColor: p[1].accentColor, desc: `Pickaxe · ${p[1].desc}` },
-    { rewardType: 'skin', itemId: s[4].id, name: s[4].name, rarity: s[4].rarity, previewColor: s[4].primary, accentColor: s[4].accent, desc: `Whole Outfit · ${s[4].desc}` },
-    { rewardType: 'glider', itemId: g[1].id, name: g[1].name, rarity: g[1].rarity, previewColor: g[1].wingColor, accentColor: g[1].trimColor, desc: `Glider · ${g[1].desc}` },
-    { rewardType: 'vbucks', itemId: `bp_${seasonId}_vb4`, name: '200 V-Bucks', rarity: 'epic', vbucksAmount: 200, previewColor: '#7C3AED', accentColor: '#F5D0FE', desc: 'Mid-season V-Bucks vault reward.' },
-    // Page 5
-    { rewardType: 'skin', itemId: s[5].id, name: s[5].name, rarity: s[5].rarity, previewColor: s[5].primary, accentColor: s[5].accent, desc: `Whole Outfit · ${s[5].desc}` },
+    { rewardType: 'vbucks', itemId: `bp_${seasonId}_vb2`, name: '150 V-Bucks', rarity: 'rare', vbucksAmount: 150, previewColor: '#0284C7', accentColor: '#BAE6FD', desc: 'Spend in the Item Shop on non-BP cosmetics!' },
+    { rewardType: 'skin', itemId: s[3].id, name: s[3].name, rarity: s[3].rarity, previewColor: s[3].primary, accentColor: s[3].accent, desc: `Battle Pass Skin · ${s[3].desc}` },
+
+    // Page 3 (Tiers 13-18)
+    { rewardType: 'backgear', itemId: b[0].id, name: b[0].name, rarity: b[0].rarity, previewColor: b[0].color, accentColor: '#FACC15', desc: `Back Bling · ${b[0].desc}` },
+    { rewardType: 'skin', itemId: s[4].id, name: s[4].name, rarity: s[4].rarity, previewColor: s[4].primary, accentColor: s[4].accent, desc: `Battle Pass Skin · ${s[4].desc}` },
+    { rewardType: 'vbucks', itemId: `bp_${seasonId}_vb3`, name: '200 V-Bucks', rarity: 'rare', vbucksAmount: 200, previewColor: '#0284C7', accentColor: '#E0F2FE', desc: 'Monthly V-Bucks progression reward.' },
     { rewardType: 'emote', itemId: em[1].id, name: em[1].name, rarity: em[1].rarity, previewColor: '#7C3AED', accentColor: '#FACC15', desc: `Emote · ${em[1].desc}` },
-    { rewardType: 'backgear', itemId: b[2].id, name: b[2].name, rarity: b[2].rarity, previewColor: b[2].color, accentColor: '#FACC15', desc: `Back Bling · ${b[2].desc}` },
-    { rewardType: 'skin', itemId: s[6].id, name: s[6].name, rarity: s[6].rarity, previewColor: s[6].primary, accentColor: s[6].accent, desc: `Whole Outfit · ${s[6].desc}` },
-    // Page 6 (Capstone)
+    { rewardType: 'skin', itemId: s[5].id, name: s[5].name, rarity: s[5].rarity, previewColor: s[5].primary, accentColor: s[5].accent, desc: `Battle Pass Skin · ${s[5].desc}` },
+    { rewardType: 'pickaxe', itemId: p[1].id, name: p[1].name, rarity: p[1].rarity, previewColor: p[1].headColor, accentColor: p[1].accentColor, desc: `Pickaxe · ${p[1].desc}` },
+
+    // Page 4 (Tiers 19-24)
+    { rewardType: 'skin', itemId: s[6].id, name: s[6].name, rarity: s[6].rarity, previewColor: s[6].primary, accentColor: s[6].accent, desc: `Battle Pass Skin · ${s[6].desc}` },
+    { rewardType: 'cocktail', itemId: ck[1].id, name: ck[1].name, rarity: ck[1].rarity, previewColor: ck[1].color, accentColor: ck[1].secondaryColor ?? '#FFFFFF', desc: `Cocktail · ${ck[1].desc}` },
+    { rewardType: 'vbucks', itemId: `bp_${seasonId}_vb4`, name: '200 V-Bucks', rarity: 'epic', vbucksAmount: 200, previewColor: '#7C3AED', accentColor: '#F5D0FE', desc: 'Mid-season V-Bucks vault reward.' },
+    { rewardType: 'glider', itemId: g[1].id, name: g[1].name, rarity: g[1].rarity, previewColor: g[1].wingColor, accentColor: g[1].trimColor, desc: `Glider · ${g[1].desc}` },
+    { rewardType: 'skin', itemId: s[7].id, name: s[7].name, rarity: s[7].rarity, previewColor: s[7].primary, accentColor: s[7].accent, desc: `Battle Pass Skin · ${s[7].desc}` },
+    { rewardType: 'loading_screen', itemId: ls[1].id, name: ls[1].name, rarity: ls[1].rarity, previewColor: ls[1].color, accentColor: ls[1].secondaryColor ?? '#FACC15', desc: `Loading Screen · ${ls[1].desc}` },
+
+    // Page 5 (Tiers 25-30)
+    { rewardType: 'skin', itemId: s[8].id, name: s[8].name, rarity: s[8].rarity, previewColor: s[8].primary, accentColor: s[8].accent, desc: `Battle Pass Skin · ${s[8].desc}` },
+    { rewardType: 'vbucks', itemId: `bp_${seasonId}_vb5`, name: '250 V-Bucks', rarity: 'epic', vbucksAmount: 250, previewColor: '#9333EA', accentColor: '#FDE047', desc: 'High-tier V-Bucks bonus.' },
+    { rewardType: 'kicks', itemId: kk[1].id, name: kk[1].name, rarity: kk[1].rarity, previewColor: kk[1].color, accentColor: kk[1].secondaryColor ?? '#FFFFFF', desc: `Kicks · ${kk[1].desc}` },
+    { rewardType: 'backgear', itemId: b[1].id, name: b[1].name, rarity: b[1].rarity, previewColor: b[1].color, accentColor: '#FDE047', desc: `Back Bling · ${b[1].desc}` },
+    { rewardType: 'skin', itemId: s[9].id, name: s[9].name, rarity: s[9].rarity, previewColor: s[9].primary, accentColor: s[9].accent, desc: `Battle Pass Skin · ${s[9].desc}` },
+    { rewardType: 'vbucks', itemId: `bp_${seasonId}_vb6`, name: '250 V-Bucks', rarity: 'legendary', vbucksAmount: 250, previewColor: '#D97706', accentColor: '#FEF08A', desc: 'Final-stretch V-Bucks payout!' },
+
+    // Page 6 (Tiers 31-36 Capstone)
+    { rewardType: 'skin', itemId: s[10].id, name: s[10].name, rarity: s[10].rarity, previewColor: s[10].primary, accentColor: s[10].accent, desc: `Battle Pass Skin · ${s[10].desc}` },
     { rewardType: 'pickaxe', itemId: p[2].id, name: p[2].name, rarity: p[2].rarity, previewColor: p[2].headColor, accentColor: p[2].accentColor, desc: `Pickaxe · ${p[2].desc}` },
     { rewardType: 'glider', itemId: g[2].id, name: g[2].name, rarity: g[2].rarity, previewColor: g[2].wingColor, accentColor: g[2].trimColor, desc: `Glider · ${g[2].desc}` },
-    { rewardType: 'vbucks', itemId: `bp_${seasonId}_vb5`, name: '300 V-Bucks', rarity: 'legendary', vbucksAmount: 300, previewColor: '#D97706', accentColor: '#FEF08A', desc: 'Endgame V-Bucks jackpot!' },
-    { rewardType: 'skin', itemId: s[7].id, name: s[7].name, rarity: s[7].rarity, previewColor: s[7].primary, accentColor: s[7].accent, desc: `Tier 100 Whole Outfit · ${s[7].desc}` },
+    { rewardType: 'emote', itemId: em[2].id, name: em[2].name, rarity: em[2].rarity, previewColor: '#DC2626', accentColor: '#FEF08A', desc: `Emote · ${em[2].desc}` },
+    { rewardType: 'vbucks', itemId: `bp_${seasonId}_vb7`, name: '350 V-Bucks', rarity: 'mythic', vbucksAmount: 350, previewColor: '#EAB308', accentColor: '#FEF08A', desc: 'Grand Jackpot! Total 1,500 V-Bucks earned back.' },
+    { rewardType: 'skin', itemId: s[11].id, name: s[11].name, rarity: s[11].rarity, previewColor: s[11].primary, accentColor: s[11].accent, desc: `Tier 36 Apex Skin · ${s[11].desc}` },
   ];
+
+  const totalVbucksReward = rawDefs.reduce((sum, r) => sum + (r.vbucksAmount ?? 0), 0);
 
   const tiers: BattlePassTierDef[] = rawDefs.map((item, idx) => ({
     ...item,
     tier: idx + 1,
-    page: Math.floor(idx / 4) + 1,
+    page: Math.floor(idx / 6) + 1,
     requiredLevel: MONTHLY_LEVEL_REQS[idx] ?? idx + 1,
   }));
 
@@ -763,6 +933,8 @@ export function getMonthlyBattlePassSeason(
     subtitle: rot.subtitle,
     themeColor: rot.themeColor,
     accentColor: rot.accentColor,
+    priceVbucks: BATTLE_PASS_PRICE_VBUCKS,
+    totalVbucksReward,
     daysRemaining,
     tiers,
   };
@@ -770,7 +942,7 @@ export function getMonthlyBattlePassSeason(
 
 export const BATTLE_PASS_TIERS: BattlePassTierDef[] = getMonthlyBattlePassSeason().tiers;
 
-/** Returns every cosmetic item ID featured in ANY monthly Battle Pass rotation so the Item Shop NEVER duplicates Battle Pass items. */
+/** Returns every cosmetic item ID featured in ANY monthly Battle Pass rotation so the Item Shop NEVER sells Battle Pass items. */
 export function getBattlePassItemIds(): Set<string> {
   const ids = new Set<string>();
   for (const rot of MONTHLY_PASS_ROTATIONS) {
@@ -779,6 +951,9 @@ export function getBattlePassItemIds(): Set<string> {
     rot.gliderIds.forEach((id) => ids.add(id));
     rot.backGearIds.forEach((id) => ids.add(id));
     rot.emoteIds.forEach((id) => ids.add(id));
+    rot.kicksIds.forEach((id) => ids.add(id));
+    rot.cocktailIds.forEach((id) => ids.add(id));
+    rot.loadingScreenIds.forEach((id) => ids.add(id));
   }
   BATTLE_PASS_TIERS.forEach((t) => {
     if (t.rewardType !== 'vbucks') ids.add(t.itemId);
@@ -794,6 +969,7 @@ export const DEFAULT_LOADOUT: FighterLoadout = {
   auraId: 'aura_none',
   kicksId: 'kicks_none',
   cocktailId: 'ck_none',
+  loadingScreenId: 'ls_island_drop',
   emoteId: 'em_boogie',
 };
 
@@ -931,7 +1107,7 @@ export const TUTORIAL_STEPS = [
   {
     step: 3,
     title: 'Fortnite 4-Piece Building',
-    instruction: 'Cycle [N] between Wall / Floor / Stairs / Roof Cone, swap material [V], and press [B] (or Q) to build!',
+    instruction: 'Cycle [N] between Wall / Floor / Stairs / Roof Cone, swap material [V], and press [B] (or [Z/X/F/G]) to build!',
     targetAction: 'mobility_build',
   },
   {
@@ -948,8 +1124,360 @@ export const TUTORIAL_STEPS = [
   },
 ];
 
+export interface SkinStyleProfile {
+  bodyType: SkinBodyType;
+  hairStyle: SkinHairStyle;
+  headwear: SkinHeadwear;
+  accessory: SkinFaceAccessory;
+  outfitStyle: SkinOutfitStyle;
+}
+
+export const SKIN_STYLE_PROFILES: Record<SkinId, SkinStyleProfile> = {
+  // Core & Chapter Classics
+  jonesy_default: { bodyType: 'male', hairStyle: 'short_swept', headwear: 'none', accessory: 'none', outfitStyle: 'tank_cargo' },
+  blue_squire: { bodyType: 'male', hairStyle: 'none', headwear: 'helmet_knight', accessory: 'visor', outfitStyle: 'armor' },
+  brite_bomber: { bodyType: 'female', hairStyle: 'ponytail', headwear: 'none', accessory: 'shades', outfitStyle: 'bomber' },
+  drift: { bodyType: 'male', hairStyle: 'spiky', headwear: 'fox_mask', accessory: 'none', outfitStyle: 'coat' },
+  raven: { bodyType: 'male', hairStyle: 'none', headwear: 'hood', accessory: 'visor', outfitStyle: 'coat' },
+  peely: { bodyType: 'male', hairStyle: 'none', headwear: 'banana', accessory: 'none', outfitStyle: 'suit' },
+  midas: { bodyType: 'male', hairStyle: 'slick_back', headwear: 'none', accessory: 'scar', outfitStyle: 'suit' },
+  black_knight: { bodyType: 'male', hairStyle: 'none', headwear: 'helmet_knight', accessory: 'visor', outfitStyle: 'armor' },
+  omega: { bodyType: 'male', hairStyle: 'none', headwear: 'helmet_mech', accessory: 'visor', outfitStyle: 'armor' },
+  galaxy: { bodyType: 'male', hairStyle: 'spiky', headwear: 'halo', accessory: 'visor', outfitStyle: 'armor' },
+  crimson_vanguard: { bodyType: 'male', hairStyle: 'none', headwear: 'helmet_mech', accessory: 'visor', outfitStyle: 'armor' },
+  paragon_cape: { bodyType: 'male', hairStyle: 'slick_back', headwear: 'none', accessory: 'none', outfitStyle: 'cape_hero' },
+  azure_mystic: { bodyType: 'female', hairStyle: 'long_waves', headwear: 'none', accessory: 'forehead_gem', outfitStyle: 'dress_skirt' },
+  stw_commando: { bodyType: 'female', hairStyle: 'ponytail', headwear: 'goggles', accessory: 'none', outfitStyle: 'tank_cargo' },
+  citadel_warden: { bodyType: 'female', hairStyle: 'bob', headwear: 'cap', accessory: 'none', outfitStyle: 'coat' },
+  constructor_penny: { bodyType: 'female', hairStyle: 'bun', headwear: 'none', accessory: 'glasses', outfitStyle: 'bomber' },
+
+  // Shop Classics
+  shop_renegade: { bodyType: 'female', hairStyle: 'braids', headwear: 'aviator', accessory: 'paint', outfitStyle: 'tactical' },
+  shop_aura: { bodyType: 'female', hairStyle: 'twin_tails', headwear: 'bandana', accessory: 'none', outfitStyle: 'tank_cargo' },
+  shop_crystal: { bodyType: 'female', hairStyle: 'bob', headwear: 'none', accessory: 'glasses', outfitStyle: 'tactical' },
+  shop_sparkplug: { bodyType: 'female', hairStyle: 'bun', headwear: 'cap', accessory: 'paint', outfitStyle: 'tank_cargo' },
+  shop_siren: { bodyType: 'female', hairStyle: 'bob', headwear: 'none', accessory: 'eyepatch', outfitStyle: 'suit' },
+  shop_ruby: { bodyType: 'female', hairStyle: 'ponytail', headwear: 'cap', accessory: 'none', outfitStyle: 'bomber' },
+  shop_fishstick: { bodyType: 'male', hairStyle: 'none', headwear: 'fish_head', accessory: 'none', outfitStyle: 'mascot' },
+  shop_meowscles: { bodyType: 'male', hairStyle: 'none', headwear: 'cat_ears', accessory: 'scar', outfitStyle: 'tank_cargo' },
+  shop_bushranger: { bodyType: 'male', hairStyle: 'afro', headwear: 'none', accessory: 'none', outfitStyle: 'mascot' },
+  shop_skull_trooper: { bodyType: 'male', hairStyle: 'none', headwear: 'bone_mask', accessory: 'paint', outfitStyle: 'tactical' },
+  shop_ghoul_trooper: { bodyType: 'female', hairStyle: 'bob', headwear: 'none', accessory: 'paint', outfitStyle: 'tank_cargo' },
+  shop_catalyst: { bodyType: 'female', hairStyle: 'long_waves', headwear: 'fox_mask', accessory: 'none', outfitStyle: 'hoodie' },
+  shop_red_knight: { bodyType: 'female', hairStyle: 'none', headwear: 'helmet_knight', accessory: 'visor', outfitStyle: 'armor' },
+  shop_cuddle_team: { bodyType: 'female', hairStyle: 'none', headwear: 'bear_ears', accessory: 'none', outfitStyle: 'mascot' },
+  shop_raptor: { bodyType: 'male', hairStyle: 'none', headwear: 'ski_mask', accessory: 'none', outfitStyle: 'bomber' },
+  shop_ice_king: { bodyType: 'male', hairStyle: 'none', headwear: 'crown', accessory: 'visor', outfitStyle: 'cape_hero' },
+  shop_dark_bomber: { bodyType: 'female', hairStyle: 'ponytail', headwear: 'none', accessory: 'shades', outfitStyle: 'bomber' },
+  shop_slurp_leviathan: { bodyType: 'male', hairStyle: 'none', headwear: 'helmet_mech', accessory: 'visor', outfitStyle: 'armor' },
+  shop_arctic_assassin: { bodyType: 'female', hairStyle: 'bob', headwear: 'hood', accessory: 'none', outfitStyle: 'tactical' },
+  shop_neon_brawler: { bodyType: 'female', hairStyle: 'twin_tails', headwear: 'headphones', accessory: 'visor', outfitStyle: 'hoodie' },
+  shop_disco_diva: { bodyType: 'female', hairStyle: 'afro', headwear: 'none', accessory: 'shades', outfitStyle: 'dress_skirt' },
+  shop_samurai_jackal: { bodyType: 'male', hairStyle: 'none', headwear: 'samurai_crest', accessory: 'visor', outfitStyle: 'ninja' },
+  shop_banana_split: { bodyType: 'male', hairStyle: 'none', headwear: 'banana', accessory: 'shades', outfitStyle: 'suit' },
+  shop_midnight_ops: { bodyType: 'male', hairStyle: 'mohawk', headwear: 'goggles', accessory: 'paint', outfitStyle: 'tactical' },
+
+  // Battle Pass Exclusives
+  bp_frost_valkyrie: { bodyType: 'female', hairStyle: 'long_waves', headwear: 'valkyrie', accessory: 'none', outfitStyle: 'armor' },
+  bp_aurora_fox: { bodyType: 'female', hairStyle: 'twin_tails', headwear: 'fox_mask', accessory: 'none', outfitStyle: 'ninja' },
+  bp_polar_knight: { bodyType: 'male', hairStyle: 'none', headwear: 'helmet_knight', accessory: 'visor', outfitStyle: 'armor' },
+  bp_ember_ronin: { bodyType: 'male', hairStyle: 'spiky', headwear: 'samurai_crest', accessory: 'scar', outfitStyle: 'ninja' },
+  bp_chrome_vanguard: { bodyType: 'male', hairStyle: 'slick_back', headwear: 'halo', accessory: 'visor', outfitStyle: 'armor' },
+  bp_cyber_reaper: { bodyType: 'male', hairStyle: 'none', headwear: 'hood', accessory: 'visor', outfitStyle: 'coat' },
+  bp_neon_lynx: { bodyType: 'female', hairStyle: 'ponytail', headwear: 'cat_ears', accessory: 'visor', outfitStyle: 'ninja' },
+  bp_void_stalker: { bodyType: 'male', hairStyle: 'mohawk', headwear: 'horns', accessory: 'visor', outfitStyle: 'hoodie' },
+  bp_sakura_ninja: { bodyType: 'female', hairStyle: 'twin_tails', headwear: 'bandana', accessory: 'forehead_gem', outfitStyle: 'dress_skirt' },
+  bp_jade_monk: { bodyType: 'male', hairStyle: 'buzz', headwear: 'bandana', accessory: 'none', outfitStyle: 'ninja' },
+  bp_solar_titan: { bodyType: 'male', hairStyle: 'none', headwear: 'crown', accessory: 'beard', outfitStyle: 'cape_hero' },
+  bp_thunder_wolf: { bodyType: 'male', hairStyle: 'spiky', headwear: 'fox_mask', accessory: 'scar', outfitStyle: 'coat' },
+  bp_coral_captain: { bodyType: 'female', hairStyle: 'braids', headwear: 'cap', accessory: 'eyepatch', outfitStyle: 'bomber' },
+  bp_magma_lord: { bodyType: 'male', hairStyle: 'none', headwear: 'horns', accessory: 'visor', outfitStyle: 'armor' },
+  bp_starlight_sage: { bodyType: 'female', hairStyle: 'long_waves', headwear: 'halo', accessory: 'forehead_gem', outfitStyle: 'dress_skirt' },
+  bp_phantom_ace: { bodyType: 'male', hairStyle: 'slick_back', headwear: 'beanie', accessory: 'shades', outfitStyle: 'suit' },
+  bp_prism_diver: { bodyType: 'female', hairStyle: 'bun', headwear: 'goggles', accessory: 'none', outfitStyle: 'tactical' },
+  bp_obsidian_king: { bodyType: 'male', hairStyle: 'none', headwear: 'crown', accessory: 'visor', outfitStyle: 'cape_hero' },
+  bp_lunar_oracle: { bodyType: 'female', hairStyle: 'long_waves', headwear: 'valkyrie', accessory: 'forehead_gem', outfitStyle: 'dress_skirt' },
+  bp_tempest_rider: { bodyType: 'male', hairStyle: 'short_swept', headwear: 'aviator', accessory: 'shades', outfitStyle: 'bomber' },
+  bp_hyper_dj: { bodyType: 'male', hairStyle: 'afro', headwear: 'headphones', accessory: 'visor', outfitStyle: 'hoodie' },
+
+  // Mega Shop Wave
+  shop_yule_trooper: { bodyType: 'male', hairStyle: 'none', headwear: 'bone_mask', accessory: 'beard', outfitStyle: 'coat' },
+  shop_beef_boss: { bodyType: 'male', hairStyle: 'none', headwear: 'cap', accessory: 'none', outfitStyle: 'mascot' },
+  shop_dread_fate: { bodyType: 'female', hairStyle: 'long_waves', headwear: 'hood', accessory: 'visor', outfitStyle: 'dress_skirt' },
+  shop_bunny_brawler: { bodyType: 'female', hairStyle: 'twin_tails', headwear: 'bear_ears', accessory: 'paint', outfitStyle: 'tank_cargo' },
+  shop_beach_bomber: { bodyType: 'female', hairStyle: 'ponytail', headwear: 'cap', accessory: 'shades', outfitStyle: 'tank_cargo' },
+  shop_calamity: { bodyType: 'female', hairStyle: 'braids', headwear: 'cap', accessory: 'none', outfitStyle: 'coat' },
+  shop_nova_astro: { bodyType: 'female', hairStyle: 'bun', headwear: 'helmet_mech', accessory: 'visor', outfitStyle: 'armor' },
+  shop_blackheart: { bodyType: 'male', hairStyle: 'long_waves', headwear: 'bandana', accessory: 'eyepatch', outfitStyle: 'coat' },
+  shop_magnus_viking: { bodyType: 'male', hairStyle: 'braids', headwear: 'horns', accessory: 'beard', outfitStyle: 'armor' },
+  shop_golden_lynx: { bodyType: 'female', hairStyle: 'ponytail', headwear: 'cat_ears', accessory: 'shades', outfitStyle: 'ninja' },
+  shop_street_skater: { bodyType: 'male', hairStyle: 'spiky', headwear: 'headphones', accessory: 'shades', outfitStyle: 'hoodie' },
+  shop_sakura_queen: { bodyType: 'female', hairStyle: 'long_waves', headwear: 'crown', accessory: 'forehead_gem', outfitStyle: 'dress_skirt' },
+  // Sweaty Skins — crisp distinct competitive silhouettes!
+  sweat_joltara: { bodyType: 'female', hairStyle: 'ponytail', headwear: 'none', accessory: 'visor', outfitStyle: 'ninja' },
+  sweat_backlash: { bodyType: 'female', hairStyle: 'bun', headwear: 'none', accessory: 'visor', outfitStyle: 'ninja' },
+  sweat_surf_witch: { bodyType: 'female', hairStyle: 'twin_tails', headwear: 'none', accessory: 'shades', outfitStyle: 'tank_cargo' },
+  sweat_focus: { bodyType: 'female', hairStyle: 'bob', headwear: 'bandana', accessory: 'none', outfitStyle: 'ninja' },
+  sweat_mogul_master: { bodyType: 'female', hairStyle: 'ponytail', headwear: 'goggles', accessory: 'none', outfitStyle: 'bomber' },
+  sweat_par_patroller: { bodyType: 'female', hairStyle: 'ponytail', headwear: 'cap', accessory: 'none', outfitStyle: 'tank_cargo' },
+  sweat_zadie: { bodyType: 'female', hairStyle: 'bun', headwear: 'hood', accessory: 'none', outfitStyle: 'armor' },
+  sweat_dynamo: { bodyType: 'female', hairStyle: 'braids', headwear: 'bandana', accessory: 'visor', outfitStyle: 'tank_cargo' },
+  sweat_shadow_midas: { bodyType: 'male', hairStyle: 'slick_back', headwear: 'none', accessory: 'scar', outfitStyle: 'suit' },
+  sweat_travis_ace: { bodyType: 'male', hairStyle: 'spiky', headwear: 'none', accessory: 'shades', outfitStyle: 'bomber' },
+};
+
+export function getSkinStyle(skinId?: SkinId | string): SkinStyleProfile {
+  if (skinId && skinId in SKIN_STYLE_PROFILES) {
+    return SKIN_STYLE_PROFILES[skinId as SkinId];
+  }
+  return SKIN_STYLE_PROFILES.jonesy_default;
+}
+
+/** Curated multi-item Fortnite Shop Bundles (Outfit + Pickaxe + Back Bling +/- Glider/Kicks). Zero BP items! */
+export const SHOP_BUNDLES: ShopBundleDef[] = [
+  {
+    id: 'bundle_yule_trooper',
+    name: 'Yule Trooper Bundle',
+    tag: "IT'S BACK!",
+    rarity: 'epic',
+    priceVbucks: 2100,
+    originalPrice: 3400,
+    accentColor: '#EF4444',
+    secondaryColor: '#7F1D1D',
+    desc: 'Take Yule Trooper, Branch Basher Pickaxe, and Frostbite Aura together!',
+    items: [
+      { kind: 'skin', itemId: 'shop_yule_trooper' },
+      { kind: 'pickaxe', itemId: 'px_branch_basher' },
+      { kind: 'backgear', itemId: 'bg_star_shield' },
+      { kind: 'aura', itemId: 'aura_frostbite' },
+    ],
+  },
+  {
+    id: 'bundle_durrr_burger',
+    name: 'Durrr Burger Bundle',
+    tag: 'SAVE 1,000 V!',
+    rarity: 'epic',
+    priceVbucks: 2200,
+    originalPrice: 3200,
+    accentColor: '#F59E0B',
+    secondaryColor: '#6D28D9',
+    desc: 'Includes Beef Boss, Patty Whacker Pickaxe, Flying Saucer Glider & Sun Sprout!',
+    items: [
+      { kind: 'skin', itemId: 'shop_beef_boss' },
+      { kind: 'pickaxe', itemId: 'px_patty_whacker' },
+      { kind: 'glider', itemId: 'gl_flying_saucer' },
+      { kind: 'backgear', itemId: 'bg_sun_sprout' },
+    ],
+  },
+  {
+    id: 'bundle_dread_fate',
+    name: 'Dread Fate Pack',
+    tag: 'PICKAXE INCLUDED!',
+    rarity: 'legendary',
+    priceVbucks: 2400,
+    originalPrice: 3800,
+    accentColor: '#A855F7',
+    secondaryColor: '#1E1B4B',
+    desc: 'Hooded rift sorceress bundle with Crimson Scythe, Ghost Portal & Void Rift Aura.',
+    items: [
+      { kind: 'skin', itemId: 'shop_dread_fate' },
+      { kind: 'pickaxe', itemId: 'px_crimson_scythe' },
+      { kind: 'backgear', itemId: 'bg_ghost_portal' },
+      { kind: 'aura', itemId: 'aura_void_rift' },
+    ],
+  },
+  {
+    id: 'bundle_golden_lynx',
+    name: 'Golden Lynx Set',
+    tag: 'NEW BUNDLE!',
+    rarity: 'mythic',
+    priceVbucks: 2800,
+    originalPrice: 4100,
+    accentColor: '#FACC15',
+    secondaryColor: '#18181B',
+    desc: '24K Golden Lynx Outfit + Royal Crown Kicks + Gold Dust Aura + Love Wings!',
+    items: [
+      { kind: 'skin', itemId: 'shop_golden_lynx' },
+      { kind: 'backgear', itemId: 'bg_love_wings' },
+      { kind: 'kicks', itemId: 'kicks_royal_crown' },
+      { kind: 'pickaxe', itemId: 'px_star_wand' },
+    ],
+  },
+  {
+    id: 'bundle_sakura_queen',
+    name: 'Sakura Queen Bundle',
+    tag: 'SAVE 1,300 V!',
+    rarity: 'mythic',
+    priceVbucks: 2700,
+    originalPrice: 4000,
+    accentColor: '#EC4899',
+    secondaryColor: '#831843',
+    desc: 'Sakura Queen + Sakura Blossom Sail + Sakura Lows Kicks + Cuddle Bow!',
+    items: [
+      { kind: 'skin', itemId: 'shop_sakura_queen' },
+      { kind: 'backgear', itemId: 'bg_cuddle_bow' },
+      { kind: 'glider', itemId: 'gl_sakura_petal' },
+      { kind: 'kicks', itemId: 'kicks_sakura_lows' },
+    ],
+  },
+  {
+    id: 'bundle_neon_brawler',
+    name: 'Neo Tilted Cyber Pack',
+    tag: 'SAVE 1,200 V!',
+    rarity: 'epic',
+    priceVbucks: 2300,
+    originalPrice: 3500,
+    accentColor: '#22D3EE',
+    secondaryColor: '#EC4899',
+    desc: 'Neon Brawler + Cyber Katana Pickaxe + Neon Drift Dunks + Neon Manta Glider!',
+    items: [
+      { kind: 'skin', itemId: 'shop_neon_brawler' },
+      { kind: 'pickaxe', itemId: 'px_cyber_blade' },
+      { kind: 'kicks', itemId: 'kicks_neon_drift' },
+      { kind: 'backgear', itemId: 'bg_star_shield' },
+    ],
+  },
+  {
+    id: 'bundle_renegade',
+    name: 'OG Renegade Pack',
+    tag: "IT'S BACK!",
+    rarity: 'legendary',
+    priceVbucks: 2000,
+    originalPrice: 2800,
+    accentColor: '#F97316',
+    secondaryColor: '#451A03',
+    desc: 'Season 1 Renegade Raider + Ice Breaker Pickaxe + Banner Cape Back Bling!',
+    items: [
+      { kind: 'skin', itemId: 'shop_renegade' },
+      { kind: 'pickaxe', itemId: 'px_ice_breaker' },
+      { kind: 'backgear', itemId: 'bg_sun_sprout' },
+      { kind: 'kicks', itemId: 'kicks_air_rift' },
+    ],
+  },
+  {
+    id: 'bundle_ice_king',
+    name: 'Polar Peak King Set',
+    tag: 'SAVE 1,100 V!',
+    rarity: 'legendary',
+    priceVbucks: 2900,
+    originalPrice: 4000,
+    accentColor: '#38BDF8',
+    secondaryColor: '#1E3A8A',
+    desc: 'The Ice King + Leviathan Frost Axe + Frostwing Glider + Starlight Shield!',
+    items: [
+      { kind: 'skin', itemId: 'shop_ice_king' },
+      { kind: 'pickaxe', itemId: 'px_lev_axe' },
+      { kind: 'glider', itemId: 'gl_frost_wing' },
+      { kind: 'backgear', itemId: 'bg_star_shield' },
+    ],
+  },
+  {
+    id: 'bundle_bunny_brawler',
+    name: 'Pastel Bunny Bundle',
+    tag: 'CUTE SET!',
+    rarity: 'epic',
+    priceVbucks: 1900,
+    originalPrice: 2800,
+    accentColor: '#F472B6',
+    secondaryColor: '#BE185D',
+    desc: 'Bunny Brawler + Cuddle Bow Back Bling + Star Wand Pickaxe!',
+    items: [
+      { kind: 'skin', itemId: 'shop_bunny_brawler' },
+      { kind: 'backgear', itemId: 'bg_cuddle_bow' },
+      { kind: 'pickaxe', itemId: 'px_star_wand' },
+    ],
+  },
+  {
+    id: 'bundle_blackheart',
+    name: 'Pirate Captain Pack',
+    tag: 'NEW BUNDLE!',
+    rarity: 'legendary',
+    priceVbucks: 2600,
+    originalPrice: 3700,
+    accentColor: '#F59E0B',
+    secondaryColor: '#7F1D1D',
+    desc: 'Captain Blackheart + Harley Hitter + Mini Slurp Barrel + Coral Sunset Drink!',
+    items: [
+      { kind: 'skin', itemId: 'shop_blackheart' },
+      { kind: 'pickaxe', itemId: 'px_harley_hitter' },
+      { kind: 'backgear', itemId: 'bg_slurp_barrel_bg' },
+      { kind: 'cocktail', itemId: 'ck_coral_splash' },
+    ],
+  },
+  {
+    id: 'bundle_disco_diva',
+    name: 'Disco Fever Stage Set',
+    tag: 'SAVE 900 V!',
+    rarity: 'epic',
+    priceVbucks: 2200,
+    originalPrice: 3100,
+    accentColor: '#C084FC',
+    secondaryColor: '#FACC15',
+    desc: 'Disco Diva + Disco Party Cloud Glider + Disco Fever Emote + Galaxy Boba!',
+    items: [
+      { kind: 'skin', itemId: 'shop_disco_diva' },
+      { kind: 'glider', itemId: 'gl_disco_cloud' },
+      { kind: 'backgear', itemId: 'bg_love_wings' },
+      { kind: 'cocktail', itemId: 'ck_rift_boba' },
+    ],
+  },
+  {
+    id: 'bundle_nova_astro',
+    name: 'Orbital Nova Bundle',
+    tag: 'SAVE 1,100 V!',
+    rarity: 'legendary',
+    priceVbucks: 2600,
+    originalPrice: 3700,
+    accentColor: '#38BDF8',
+    secondaryColor: '#0F172A',
+    desc: 'Nova Astronaut + Star Cruiser Glider + Slurp Splash Kicks + Starlight Shield!',
+    items: [
+      { kind: 'skin', itemId: 'shop_nova_astro' },
+      { kind: 'glider', itemId: 'gl_star_cruiser' },
+      { kind: 'kicks', itemId: 'kicks_slurp_splash' },
+      { kind: 'backgear', itemId: 'bg_star_shield' },
+    ],
+  },
+  {
+    id: 'bundle_sweaty_trio',
+    name: 'FNCS Sweat Pack',
+    tag: 'SWEATY!',
+    rarity: 'legendary',
+    priceVbucks: 2200,
+    originalPrice: 3700,
+    accentColor: '#27272A',
+    secondaryColor: '#09090B',
+    desc: 'All-black Joltara + Star Wand Pickaxe + Air Rift Kicks + Void Rift Aura!',
+    items: [
+      { kind: 'skin', itemId: 'sweat_joltara' },
+      { kind: 'pickaxe', itemId: 'px_star_wand' },
+      { kind: 'kicks', itemId: 'kicks_air_rift' },
+      { kind: 'aura', itemId: 'aura_void_rift' },
+    ],
+  },
+  {
+    id: 'bundle_clean_arena',
+    name: 'Arena Grinder Bundle',
+    tag: 'SAVE 1,000 V!',
+    rarity: 'epic',
+    priceVbucks: 2100,
+    originalPrice: 3100,
+    accentColor: '#F43F5E',
+    secondaryColor: '#0F172A',
+    desc: 'Surf Witch + Ice Breaker Pickaxe + Sun Sprout Back Bling + Neon Drift Dunks!',
+    items: [
+      { kind: 'skin', itemId: 'sweat_surf_witch' },
+      { kind: 'pickaxe', itemId: 'px_ice_breaker' },
+      { kind: 'backgear', itemId: 'bg_sun_sprout' },
+      { kind: 'kicks', itemId: 'kicks_neon_drift' },
+    ],
+  },
+];
+
 export function getSkinDef(skinId?: SkinId | string): WholeSkinDef {
-  return SKIN_CATALOG.find((s) => s.id === skinId) ?? SKIN_CATALOG[0];
+  const base = SKIN_CATALOG.find((s) => s.id === skinId) ?? SKIN_CATALOG[0];
+  const style = getSkinStyle(base.id);
+  return { ...base, ...style };
 }
 
 export function getPickaxeDef(pickaxeId?: string): PickaxeDef {
@@ -970,7 +1498,7 @@ export function createInitialProfile(
     callsign: 'JONESY_01',
     onboarded: false,
     tutorialCompleted: false,
-    vbucks: 1200,
+    vbucks: 600000,
     goldBars: 500,
     xp: 0,
     victoryCrowns: 0,
@@ -984,10 +1512,13 @@ export function createInitialProfile(
       'aura_none',
       'kicks_none',
       'ck_none',
+      'ls_island_drop',
       'em_boogie',
     ],
     claimedPassTiers: [],
     claimedPassKeys: [],
+    ownedPassSeasons: [],
+    lastSeasonId: getCurrentSeasonId(),
     friends: [],
     lootPickupMode: 'manual',
     dailyProgress: { chests: 0, harvest: 0, elims: 0 },

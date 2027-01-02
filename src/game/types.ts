@@ -52,7 +52,60 @@ export type SkinId =
   | 'shop_raptor'
   | 'shop_ice_king'
   | 'shop_dark_bomber'
-  | 'shop_slurp_leviathan';
+  | 'shop_slurp_leviathan'
+  // New Battle Pass Exclusive Skins (unique across all 3 monthly rotations = 36 skins total!)
+  | 'bp_frost_valkyrie'
+  | 'bp_aurora_fox'
+  | 'bp_polar_knight'
+  | 'bp_ember_ronin'
+  | 'bp_cyber_reaper'
+  | 'bp_neon_lynx'
+  | 'bp_jade_monk'
+  | 'bp_solar_titan'
+  | 'bp_void_stalker'
+  | 'bp_thunder_wolf'
+  | 'bp_coral_captain'
+  | 'bp_chrome_vanguard'
+  | 'bp_magma_lord'
+  | 'bp_starlight_sage'
+  | 'bp_phantom_ace'
+  | 'bp_sakura_ninja'
+  | 'bp_prism_diver'
+  | 'bp_obsidian_king'
+  | 'bp_lunar_oracle'
+  | 'bp_tempest_rider'
+  | 'bp_hyper_dj'
+  // Extra New Shop Exclusive Skins
+  | 'shop_arctic_assassin'
+  | 'shop_neon_brawler'
+  | 'shop_disco_diva'
+  | 'shop_samurai_jackal'
+  | 'shop_banana_split'
+  | 'shop_midnight_ops'
+  // Mega Shop Wave (distinct male & female silhouettes, bundles & featured heroes)
+  | 'shop_yule_trooper'
+  | 'shop_beef_boss'
+  | 'shop_dread_fate'
+  | 'shop_bunny_brawler'
+  | 'shop_beach_bomber'
+  | 'shop_calamity'
+  | 'shop_nova_astro'
+  | 'shop_blackheart'
+  | 'shop_magnus_viking'
+  | 'shop_golden_lynx'
+  | 'shop_street_skater'
+  | 'shop_sakura_queen'
+  // Sweaty Skins Pack (competitive favorites!)
+  | 'sweat_joltara'
+  | 'sweat_backlash'
+  | 'sweat_surf_witch'
+  | 'sweat_focus'
+  | 'sweat_mogul_master'
+  | 'sweat_par_patroller'
+  | 'sweat_zadie'
+  | 'sweat_dynamo'
+  | 'sweat_shadow_midas'
+  | 'sweat_travis_ace';
 
 export type PickaxeId =
   | 'px_default'
@@ -67,7 +120,14 @@ export type PickaxeId =
   | 'px_lev_axe'
   | 'px_minty_axe'
   | 'px_harley_hitter'
-  | 'px_ice_breaker';
+  | 'px_ice_breaker'
+  | 'px_aurora_glaive'
+  | 'px_lunar_scythe'
+  | 'px_solar_halberd'
+  | 'px_branch_basher'
+  | 'px_patty_whacker'
+  | 'px_crimson_scythe'
+  | 'px_cyber_blade';
 
 export type GliderId =
   | 'gl_blue_cruiser'
@@ -82,7 +142,16 @@ export type GliderId =
   | 'gl_neon_manta'
   | 'gl_slurp_blimp'
   | 'gl_shadow_dragon'
-  | 'gl_sakura_petal';
+  | 'gl_sakura_petal'
+  | 'gl_aurora_phoenix'
+  | 'gl_solar_jet'
+  | 'gl_lunar_kite'
+  | 'gl_magma_wing'
+  | 'gl_disco_cloud'
+  | 'gl_void_glider'
+  | 'gl_flying_saucer'
+  | 'gl_star_cruiser'
+  | 'gl_crystal_wings';
 
 export type EmoteId =
   | 'em_boogie'
@@ -96,7 +165,16 @@ export type EmoteId =
   | 'em_orange_justice'
   | 'em_slurp_toast'
   | 'em_victory_wave'
-  | 'em_disco_fever';
+  | 'em_disco_fever'
+  | 'em_new_year_cheers'
+  | 'em_snow_angel'
+  | 'em_moonwalk'
+  | 'em_air_guitar'
+  | 'em_trophy_lift'
+  | 'em_ninja_flip'
+  | 'em_hype_dance'
+  | 'em_party_popper'
+  | 'em_laser_pointer';
 
 export interface CombatHeuristics {
   aggression: number;
@@ -120,6 +198,7 @@ export interface FighterLoadout {
   auraId: string;
   kicksId?: string;
   cocktailId?: string;
+  loadingScreenId?: string;
   emoteId: EmoteId;
 }
 
@@ -170,6 +249,8 @@ export interface PlayerProfile {
   unlockedItems: string[];
   claimedPassTiers: number[];
   claimedPassKeys?: string[];
+  ownedPassSeasons?: string[];
+  lastSeasonId?: string;
   friends: FriendRecord[];
   lootPickupMode: LootPickupMode;
   dailyProgress: {
@@ -190,6 +271,67 @@ export interface FriendRecord {
   online?: boolean;
 }
 
+export type SkinBodyType = 'male' | 'female';
+export type SkinHairStyle =
+  | 'short_swept'
+  | 'ponytail'
+  | 'twin_tails'
+  | 'bob'
+  | 'long_waves'
+  | 'braids'
+  | 'spiky'
+  | 'afro'
+  | 'mohawk'
+  | 'slick_back'
+  | 'bun'
+  | 'buzz'
+  | 'none';
+export type SkinHeadwear =
+  | 'none'
+  | 'cap'
+  | 'helmet_knight'
+  | 'helmet_mech'
+  | 'fox_mask'
+  | 'hood'
+  | 'crown'
+  | 'cat_ears'
+  | 'bear_ears'
+  | 'bandana'
+  | 'goggles'
+  | 'aviator'
+  | 'beanie'
+  | 'halo'
+  | 'valkyrie'
+  | 'horns'
+  | 'headphones'
+  | 'samurai_crest'
+  | 'ski_mask'
+  | 'bone_mask'
+  | 'fish_head'
+  | 'banana';
+export type SkinFaceAccessory =
+  | 'none'
+  | 'shades'
+  | 'glasses'
+  | 'eyepatch'
+  | 'visor'
+  | 'scar'
+  | 'forehead_gem'
+  | 'paint'
+  | 'beard';
+export type SkinOutfitStyle =
+  | 'tactical'
+  | 'suit'
+  | 'armor'
+  | 'hoodie'
+  | 'bomber'
+  | 'coat'
+  | 'dress_skirt'
+  | 'tank_cargo'
+  | 'mascot'
+  | 'ninja'
+  | 'cape_hero';
+
 export interface WholeSkinDef {
   id: SkinId;
   name: string;
@@ -203,13 +345,46 @@ export interface WholeSkinDef {
   hairColor: string;
   eyeColor: string;
   desc: string;
+  bodyType?: SkinBodyType;
+  hairStyle?: SkinHairStyle;
+  headwear?: SkinHeadwear;
+  accessory?: SkinFaceAccessory;
+  outfitStyle?: SkinOutfitStyle;
+  sweaty?: boolean;
+}
+
+export interface ShopBundleItem {
+  kind: 'skin' | 'pickaxe' | 'glider' | 'backgear' | 'kicks' | 'aura' | 'cocktail' | 'emote' | 'loading_screen';
+  itemId: string;
+}
+
+export interface ShopBundleDef {
+  id: string;
+  name: string;
+  tag: string;
+  rarity: RarityTier;
+  priceVbucks: number;
+  originalPrice: number;
+  accentColor: string;
+  secondaryColor: string;
+  desc: string;
+  items: ShopBundleItem[];
 }
 
 export interface BattlePassTierDef {
   tier: number;
   page: number;
   requiredLevel: number;
-  rewardType: 'skin' | 'pickaxe' | 'glider' | 'backgear' | 'emote' | 'vbucks';
+  rewardType:
+    | 'skin'
+    | 'pickaxe'
+    | 'glider'
+    | 'backgear'
+    | 'emote'
+    | 'kicks'
+    | 'cocktail'
+    | 'loading_screen'
+    | 'vbucks';
   itemId: string;
   name: string;
   rarity: RarityTier;
@@ -226,6 +401,8 @@ export interface MonthlyBattlePassSeason {
   subtitle: string;
   themeColor: string;
   accentColor: string;
+  priceVbucks: number;
+  totalVbucksReward: number;
   daysRemaining: number;
   tiers: BattlePassTierDef[];
 }
@@ -233,7 +410,7 @@ export interface MonthlyBattlePassSeason {
 export interface CosmeticItemDef {
   id: string;
   name: string;
-  category: 'backgear' | 'aura' | 'kicks' | 'cocktail';
+  category: 'backgear' | 'aura' | 'kicks' | 'cocktail' | 'loading_screen';
   vbucksPrice: number;
   rarity: RarityTier;
   color: string;
@@ -380,6 +557,14 @@ export interface BuiltWallSegment {
 
 export type MapBiome = 'emerald' | 'desert' | 'neon';
 
+export interface BushSpot {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
 export interface ArenaLayout {
   islandSeed: number;
   compact: boolean;
@@ -395,6 +580,7 @@ export interface ArenaLayout {
   lootSpawns: LootSpawn[];
   chests: ChestSpawn[];
   harvestNodes: HarvestNode[];
+  bushes?: BushSpot[];
   spawnPoints: Array<{ x: number; y: number; z: number; yaw: number }>;
 }
 
@@ -627,6 +813,7 @@ export interface CombatSnapshot {
   mapPin?: MapPinSnapshot | null;
   rebootVans?: ReadonlyArray<{ x: number; z: number }>;
   rebootVanMarkers?: RebootVanMarker[];
+  inBush?: boolean;
 }
 
 export type TeamMode = 'solo' | 'duo' | 'trio' | 'squad';

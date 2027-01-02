@@ -3,17 +3,15 @@ import {
   Backpack,
   Check,
   Footprints,
-  Gift,
   GlassWater,
   Heart,
-  Lock,
+  Image as ImageIcon,
   Plus,
   Search,
   ShoppingBag,
   SlidersHorizontal,
   Smile,
   Sparkles,
-  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -25,10 +23,8 @@ import {
   RARITY_COLORS,
   SKIN_CATALOG,
 } from '../game/catalog';
-import { computeGiftCartTotal } from '../game/rules';
 import {
   EmoteId,
-  GiftItem,
   GliderId,
   PickaxeId,
   PlayerProfile,
@@ -47,15 +43,13 @@ type LockerSubTab =
   | 'kicks'
   | 'aura'
   | 'cocktail'
-  | 'emote'
-  | 'shop';
-type ShopCategoryFilter = 'all' | Exclude<LockerSubTab, 'shop'>;
-type SortMode = 'rarity' | 'name' | 'owned';
+  | 'loading_screen'
+  | 'emote';
+type SortMode = 'rarity' | 'name';
 
 interface RigWorkshopModalProps {
   profile: PlayerProfile;
   initialTab?: LockerShopTab;
-  initialGiftFriendId?: string | null;
   onUpdateCallsign: (callsign: string) => void;
   onEquipSkin: (skinId: SkinId) => void;
   onEquipPickaxe: (pickaxeId: PickaxeId) => void;
@@ -64,19 +58,16 @@ interface RigWorkshopModalProps {
   onEquipAura: (auraId: string) => void;
   onEquipKicks?: (kicksId: string) => void;
   onEquipCocktail?: (cocktailId: string) => void;
+  onEquipLoadingScreen?: (loadingScreenId: string) => void;
   onEquipEmote: (emoteId: EmoteId) => void;
-  onBuyItem: (itemId: string, price: number) => void;
-  onSendGiftCart: (
-    friendId: string,
-    items: GiftItem[],
-  ) => Promise<{ ok: boolean; error?: string }>;
+  onOpenShop?: () => void;
   onClose: () => void;
 }
 
 interface LockerTile {
   id: string;
   name: string;
-  kind: Exclude<LockerSubTab, 'shop'>;
+  kind: LockerSubTab;
   rarity: RarityTier;
   price: number;
   passTier?: number;
@@ -111,14 +102,12 @@ const FAVORITES_KEY = 'fn_locker_favorites_v1';
 function mapInitialTab(t: LockerShopTab): LockerSubTab {
   if (t === 'gear') return 'pickaxe';
   if (t === 'extras') return 'backbling';
-  if (t === 'shop') return 'shop';
   return 'outfit';
 }
 
 export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
   profile,
   initialTab = 'outfits',
-  initialGiftFriendId = null,
   onUpdateCallsign,
   onEquipSkin,
   onEquipPickaxe,
@@ -127,17 +116,15 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
   onEquipAura,
   onEquipKicks,
   onEquipCocktail,
+  onEquipLoadingScreen,
   onEquipEmote,
-  onBuyItem,
-  onSendGiftCart,
+  onOpenShop,
   onClose,
 }) => {
   const [subTab, setSubTab] = useState<LockerSubTab>(() => mapInitialTab(initialTab));
-  const [shopFilter, setShopFilter] = useState<ShopCategoryFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOpen, setSortOpen] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>('rarity');
-  const [ownedOnly, setOwnedOnly] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [callsignDraft, setCallsignDraft] = useState(profile.callsign);
   const [previewPose, setPreviewPose] = useState<'idle' | 'emote' | 'pickaxe' | 'glider'>(() =>
@@ -152,13 +139,6 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
       return [];
     }
   });
-
-  const [giftFriendId, setGiftFriendId] = useState<string>(
-    initialGiftFriendId || profile.friends[0]?.playerId || '',
-  );
-  const [giftCart, setGiftCart] = useState<GiftItem[]>([]);
-  const [giftStatus, setGiftStatus] = useState<string | null>(null);
-  const [sendingGift, setSendingGift] = useState(false);
 
   useEffect(() => {
     try {
@@ -185,7 +165,7 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
 
   const bpIds = useMemo(() => getBattlePassItemIds(), []);
 
-  const allCatalogTiles = useMemo<Record<Exclude<LockerSubTab, 'shop'>, LockerTile[]>>(() => {
+  const allCatalogTiles = useMemo<Record<LockerSubTab, LockerTile[]>>(() => {
     const outfit: LockerTile[] = SKIN_CATALOG.map((s) => ({
       id: s.id,
       name: s.name,
@@ -244,9 +224,22 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
       rarity: e.rarity,
       price: e.vbucksPrice,
       accent: e.color,
+      secondary: e.secondaryColor,
       desc: e.desc,
-      setLabel: 'Lobby Drink / Cocktail',
+      setLabel: bpIds.has(e.id) ? 'Battle Pass Cocktail' : 'Lobby Drink / Cocktail',
       categoryLabel: 'COCKTAIL',
+    }));
+    const loading_screen: LockerTile[] = LOCKER_EXTRAS.filter((e) => e.category === 'loading_screen').map((e) => ({
+      id: e.id,
+      name: e.name,
+      kind: 'loading_screen',
+      rarity: e.rarity,
+      price: e.vbucksPrice,
+      accent: e.color,
+      secondary: e.secondaryColor,
+      desc: e.desc,
+      setLabel: bpIds.has(e.id) ? 'Battle Pass Loading Screen' : 'Island Loading Art',
+      categoryLabel: 'LOADING',
     }));
     const pickaxe: LockerTile[] = PICKAXES.map((p) => ({
       id: p.id,
@@ -284,34 +277,17 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
       setLabel: bpIds.has(em.id) ? 'Battle Pass Emote' : 'Lobby & Victory Emote',
       categoryLabel: 'EMOTE',
     }));
-    return { outfit, backbling, pickaxe, glider, kicks, aura, cocktail, emote };
+    return { outfit, backbling, pickaxe, glider, kicks, aura, cocktail, loading_screen, emote };
   }, [bpIds]);
 
-  // Strictly exclude all Battle Pass items so Item Shop only sells Shop-exclusive cosmetics
-  const shopTiles = useMemo<LockerTile[]>(() => {
-    return [
-      ...allCatalogTiles.outfit,
-      ...allCatalogTiles.kicks,
-      ...allCatalogTiles.aura,
-      ...allCatalogTiles.cocktail,
-      ...allCatalogTiles.pickaxe,
-      ...allCatalogTiles.glider,
-      ...allCatalogTiles.backbling,
-      ...allCatalogTiles.emote,
-    ].filter((t) => t.price > 0 && !bpIds.has(t.id));
-  }, [allCatalogTiles, bpIds]);
-
+  // Locker strictly displays ONLY items the player already owns!
   const activeRawList = useMemo(() => {
-    if (subTab === 'shop') {
-      return shopFilter === 'all' ? shopTiles : shopTiles.filter((t) => t.kind === shopFilter);
-    }
-    return allCatalogTiles[subTab];
-  }, [subTab, shopFilter, shopTiles, allCatalogTiles]);
+    return allCatalogTiles[subTab].filter((item) => unlockedSet.has(item.id));
+  }, [subTab, allCatalogTiles, unlockedSet]);
 
   const filteredTiles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = activeRawList.filter((item) => {
-      if (ownedOnly && !unlockedSet.has(item.id)) return false;
       if (
         q &&
         !item.name.toLowerCase().includes(q) &&
@@ -327,14 +303,9 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
       const fb = favoriteSet.has(b.id) ? 1 : 0;
       if (fa !== fb) return fb - fa;
       if (sortMode === 'name') return a.name.localeCompare(b.name);
-      if (sortMode === 'owned') {
-        const oa = unlockedSet.has(a.id) ? 1 : 0;
-        const ob = unlockedSet.has(b.id) ? 1 : 0;
-        if (oa !== ob) return ob - oa;
-      }
       return RARITY_ORDER[b.rarity] - RARITY_ORDER[a.rarity];
     });
-  }, [activeRawList, searchQuery, ownedOnly, sortMode, unlockedSet, favoriteSet]);
+  }, [activeRawList, searchQuery, sortMode, favoriteSet]);
 
   const inspectedItem = useMemo(() => {
     const inTab = activeRawList.find((x) => x.id === selectedId);
@@ -359,6 +330,8 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
       base.kicksId = inspectedItem.id;
     } else if (inspectedItem.kind === 'cocktail') {
       base.cocktailId = inspectedItem.id;
+    } else if (inspectedItem.kind === 'loading_screen') {
+      base.loadingScreenId = inspectedItem.id;
     } else if (inspectedItem.kind === 'emote') {
       base.emoteId = inspectedItem.id as EmoteId;
     }
@@ -373,6 +346,7 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
     if (item.kind === 'aura') return profile.loadout.auraId === item.id;
     if (item.kind === 'kicks') return (profile.loadout.kicksId ?? 'kicks_none') === item.id;
     if (item.kind === 'cocktail') return (profile.loadout.cocktailId ?? 'ck_none') === item.id;
+    if (item.kind === 'loading_screen') return (profile.loadout.loadingScreenId ?? 'ls_island_drop') === item.id;
     if (item.kind === 'emote') return profile.loadout.emoteId === item.id;
     return false;
   };
@@ -389,50 +363,10 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
     else if (item.kind === 'aura') onEquipAura(item.id);
     else if (item.kind === 'kicks') onEquipKicks?.(item.id);
     else if (item.kind === 'cocktail') onEquipCocktail?.(item.id);
+    else if (item.kind === 'loading_screen') onEquipLoadingScreen?.(item.id);
     else if (item.kind === 'emote') {
       setPreviewPose('emote');
       onEquipEmote(item.id as EmoteId);
-    }
-  };
-
-  const giftTotal = computeGiftCartTotal(giftCart);
-  const addToGiftCart = (item: LockerTile) => {
-    const catMap: Record<LockerTile['kind'], GiftItem['category']> = {
-      outfit: 'Skin',
-      pickaxe: 'Pickaxe',
-      glider: 'Glider',
-      backbling: 'Back Bling',
-      aura: 'Aura',
-      kicks: 'Kicks',
-      cocktail: 'Cocktail',
-      emote: 'Emote',
-    };
-    setGiftCart((prev) =>
-      prev.some((x) => x.itemId === item.id)
-        ? prev
-        : [...prev, { itemId: item.id, name: item.name, category: catMap[item.kind], price: item.price }],
-    );
-    setGiftStatus(null);
-  };
-
-  const handleDispatchGift = async () => {
-    if (!giftFriendId) {
-      setGiftStatus('Add a Squad friend first to send gifts.');
-      return;
-    }
-    if (giftCart.length === 0) return;
-    if (profile.vbucks < giftTotal) {
-      setGiftStatus('Not enough V-Bucks for this gift bundle.');
-      return;
-    }
-    setSendingGift(true);
-    const res = await onSendGiftCart(giftFriendId, giftCart);
-    setSendingGift(false);
-    if (res.ok) {
-      setGiftCart([]);
-      setGiftStatus('Gift sent to Squad friend!');
-    } else {
-      setGiftStatus(res.error || 'Failed to deliver gift.');
     }
   };
 
@@ -444,8 +378,8 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
     kicks: 'KICKS',
     aura: 'AURAS',
     cocktail: 'COCKTAILS',
+    loading_screen: 'LOADING',
     emote: 'EMOTES',
-    shop: 'ITEM SHOP',
   };
 
   const subTabs: Array<{ id: LockerSubTab; label: string }> = [
@@ -456,19 +390,7 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
     { id: 'kicks', label: 'KICKS' },
     { id: 'aura', label: 'AURAS' },
     { id: 'cocktail', label: 'COCKTAILS' },
-    { id: 'emote', label: 'EMOTES' },
-    { id: 'shop', label: 'SHOP' },
-  ];
-
-  const shopFilterChips: Array<{ id: ShopCategoryFilter; label: string }> = [
-    { id: 'all', label: 'ALL' },
-    { id: 'outfit', label: 'OUTFITS' },
-    { id: 'kicks', label: 'KICKS' },
-    { id: 'aura', label: 'AURAS' },
-    { id: 'cocktail', label: 'COCKTAILS' },
-    { id: 'pickaxe', label: 'PICKAXES' },
-    { id: 'glider', label: 'GLIDERS' },
-    { id: 'backbling', label: 'BACK BLING' },
+    { id: 'loading_screen', label: 'LOADING' },
     { id: 'emote', label: 'EMOTES' },
   ];
 
@@ -496,17 +418,16 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
     } else if (next === 'cocktail') {
       setPreviewPose('idle');
       setSelectedId(profile.loadout.cocktailId ?? 'ck_none');
-    } else if (next === 'outfit') {
+    } else if (next === 'loading_screen') {
       setPreviewPose('idle');
-      setSelectedId(profile.loadout.skinId);
+      setSelectedId(profile.loadout.loadingScreenId ?? 'ls_island_drop');
     } else {
       setPreviewPose('idle');
-      setShopFilter('all');
-      setSelectedId(shopTiles[0]?.id ?? profile.loadout.skinId);
+      setSelectedId(profile.loadout.skinId);
     }
   };
 
-  const activeFilterCount = (ownedOnly ? 1 : 0) + (sortMode !== 'rarity' ? 1 : 0);
+  const activeFilterCount = sortMode !== 'rarity' ? 1 : 0;
 
   return (
     <div
@@ -612,41 +533,21 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
                   </span>
                 </div>
 
-                {/* Primary Equip / Buy / Favorite Actions */}
+                {/* Primary Equip / Favorite Actions (Owned-Only Locker) */}
                 <div className="pt-2 flex flex-wrap items-center gap-2">
-                  {unlockedSet.has(inspectedItem.id) ? (
-                    <button
-                      type="button"
-                      data-testid="locker-equip-btn"
-                      onClick={() => equipItem(inspectedItem)}
-                      className={`rounded-lg px-5 py-2 font-display text-lg font-black italic uppercase tracking-wider cursor-pointer flex items-center gap-1.5 shadow-lg transition-transform active:scale-95 ${
-                        isEquipped(inspectedItem)
-                          ? 'bg-[#FACC15] text-[#09132B]'
-                          : 'bg-white hover:bg-[#FACC15] text-[#04245C]'
-                      }`}
-                    >
-                      {isEquipped(inspectedItem) && <Check className="w-4 h-4" />}
-                      {isEquipped(inspectedItem) ? 'EQUIPPED' : 'EQUIP'}
-                    </button>
-                  ) : inspectedItem.price > 0 ? (
-                    <button
-                      type="button"
-                      disabled={profile.vbucks < inspectedItem.price}
-                      onClick={() => onBuyItem(inspectedItem.id, inspectedItem.price)}
-                      className={`rounded-lg px-5 py-2 font-display text-lg font-black italic uppercase tracking-wider cursor-pointer shadow-lg ${
-                        profile.vbucks >= inspectedItem.price
-                          ? 'bg-[#FACC15] hover:bg-[#FDE047] text-[#09132B]'
-                          : 'bg-[#04245C]/80 text-sky-300/50 cursor-not-allowed'
-                      }`}
-                    >
-                      BUY · {inspectedItem.price.toLocaleString()} V
-                    </button>
-                  ) : (
-                    <div className="rounded-lg bg-[#031B4B]/80 border border-white/15 px-4 py-2 text-xs font-mono-tabular text-sky-200 flex items-center gap-1.5">
-                      <Lock className="w-3.5 h-3.5" />
-                      Battle Pass Tier {inspectedItem.passTier ?? 1}
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    data-testid="locker-equip-btn"
+                    onClick={() => equipItem(inspectedItem)}
+                    className={`rounded-lg px-5 py-2 font-display text-lg font-black italic uppercase tracking-wider cursor-pointer flex items-center gap-1.5 shadow-lg transition-transform active:scale-95 ${
+                      isEquipped(inspectedItem)
+                        ? 'bg-[#FACC15] text-[#09132B]'
+                        : 'bg-white hover:bg-[#FACC15] text-[#04245C]'
+                    }`}
+                  >
+                    {isEquipped(inspectedItem) && <Check className="w-4 h-4" />}
+                    {isEquipped(inspectedItem) ? 'EQUIPPED' : 'EQUIP'}
+                  </button>
 
                   <button
                     type="button"
@@ -661,17 +562,6 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
                   >
                     <Heart className={`w-4 h-4 ${favoriteSet.has(inspectedItem.id) ? 'fill-current' : ''}`} />
                   </button>
-
-                  {subTab === 'shop' && inspectedItem.price > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => addToGiftCart(inspectedItem)}
-                      className="rounded-lg border border-white/25 bg-[#031B4B]/75 hover:border-[#FACC15] px-3 py-2 text-xs font-bold uppercase text-white flex items-center gap-1 cursor-pointer"
-                    >
-                      <Gift className="w-3.5 h-3.5 text-[#FACC15]" />
-                      Gift
-                    </button>
-                  )}
 
                   <button
                     type="button"
@@ -710,21 +600,42 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
           {/* RIGHT: CHARACTER Heading, Horizontal White Tabs, Search/Sort & 6-Column Square Grid */}
           <div className="lg:col-span-7 flex flex-col min-h-0">
             <div className="flex items-center justify-between gap-3">
-              <h1 className="font-display text-4xl sm:text-5xl font-black italic uppercase tracking-tight text-white leading-none">
-                {headingByTab[subTab]}
-              </h1>
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-full bg-[#031B4B]/75 hover:bg-white hover:text-[#04245C] p-2 text-white cursor-pointer transition-colors"
-                aria-label="Close Locker"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-baseline gap-3">
+                <h1 className="font-display text-4xl sm:text-5xl font-black italic uppercase tracking-tight text-white leading-none">
+                  {headingByTab[subTab]}
+                </h1>
+                <span
+                  data-testid="locker-owned-count"
+                  className="rounded-full bg-[#031B4B]/75 border border-white/20 px-2.5 py-0.5 text-[10px] font-mono-tabular font-bold uppercase text-[#FACC15]"
+                >
+                  {activeRawList.length} OWNED
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {onOpenShop && (
+                  <button
+                    type="button"
+                    data-testid="locker-open-shop-btn"
+                    onClick={onOpenShop}
+                    className="rounded-full bg-[#FACC15] hover:bg-[#FDE047] text-[#04245C] px-3.5 py-1.5 font-display text-xs font-black italic uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow transition-transform active:scale-95"
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    ITEM SHOP
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-full bg-[#031B4B]/75 hover:bg-white hover:text-[#04245C] p-2 text-white cursor-pointer transition-colors"
+                  aria-label="Close Locker"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Category Sub-Tabs (Image 2 Style: active crisp white pill) */}
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            <div className="mt-3 flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
               {subTabs.map((t) => {
                 const active = subTab === t.id;
                 return (
@@ -733,7 +644,7 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
                     type="button"
                     data-testid={`locker-tab-${t.id}`}
                     onClick={() => handleSwitchTab(t.id)}
-                    className={`rounded-md px-3 py-1.5 font-display text-xs sm:text-sm font-black italic uppercase tracking-wider cursor-pointer transition-colors whitespace-nowrap ${
+                    className={`rounded-md px-2 py-1 font-display text-[11px] sm:text-xs font-black italic uppercase tracking-wide cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                       active
                         ? 'bg-white text-[#04245C] shadow-md'
                         : 'text-sky-100/90 hover:bg-white/15 hover:text-white'
@@ -776,7 +687,7 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
             {sortOpen && (
               <div className="mt-2 rounded-xl bg-[#031B4B]/90 border border-white/20 p-3 flex flex-wrap items-center gap-2 text-xs">
                 <span className="text-sky-200 font-bold uppercase mr-1">Sort:</span>
-                {(['rarity', 'name', 'owned'] as const).map((sm) => (
+                {(['rarity', 'name'] as const).map((sm) => (
                   <button
                     key={sm}
                     type="button"
@@ -788,98 +699,9 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
                     {sm}
                   </button>
                 ))}
-                <button
-                  type="button"
-                  onClick={() => setOwnedOnly((v) => !v)}
-                  className={`ml-auto rounded-md px-3 py-1 font-bold uppercase cursor-pointer ${
-                    ownedOnly ? 'bg-[#FACC15] text-[#04245C]' : 'bg-white/10 text-sky-100'
-                  }`}
-                >
-                  Owned Only
-                </button>
-              </div>
-            )}
-
-            {/* Shop Category Filter Chips + Total Item Count (Zero Battle Pass Overlap) */}
-            {subTab === 'shop' && (
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5" data-testid="shop-category-chips">
-                {shopFilterChips.map((chip) => {
-                  const active = shopFilter === chip.id;
-                  return (
-                    <button
-                      key={chip.id}
-                      type="button"
-                      data-testid={`shop-chip-${chip.id}`}
-                      onClick={() => setShopFilter(chip.id)}
-                      className={`rounded-full px-2.5 py-1 text-[10px] font-display font-black uppercase tracking-wider cursor-pointer transition-colors ${
-                        active
-                          ? 'bg-[#FACC15] text-[#04245C] shadow'
-                          : 'bg-[#031B4B]/70 border border-white/15 text-sky-100 hover:border-white/50'
-                      }`}
-                    >
-                      {chip.label}
-                    </button>
-                  );
-                })}
-                <span
-                  data-testid="shop-item-count"
-                  className="ml-auto rounded-full bg-black/40 border border-white/15 px-2.5 py-0.5 text-[10px] font-mono-tabular font-bold text-[#FACC15]"
-                >
-                  {filteredTiles.length} ITEMS
+                <span className="ml-auto text-[11px] font-semibold text-sky-200/80">
+                  Showing owned items only
                 </span>
-              </div>
-            )}
-
-            {/* Shop Gift Recipient Bar (only in SHOP tab) */}
-            {subTab === 'shop' && (
-              <div className="mt-2 rounded-xl bg-[#031B4B]/80 border border-white/20 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <ShoppingBag className="w-4 h-4 text-[#FACC15]" />
-                  <span className="text-sky-100 font-semibold">Gift To:</span>
-                  <select
-                    value={giftFriendId}
-                    onChange={(e) => setGiftFriendId(e.target.value)}
-                    className="rounded-md bg-[#092C6D] border border-white/20 px-2 py-1 text-white font-semibold"
-                  >
-                    {profile.friends.length === 0 ? (
-                      <option value="">No Friends Added</option>
-                    ) : (
-                      profile.friends.map((fr) => (
-                        <option key={fr.playerId} value={fr.playerId}>
-                          {fr.callsign}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono-tabular text-sky-100">
-                    Cart: {giftCart.length} ({giftTotal} V)
-                  </span>
-                  {giftCart.length > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setGiftCart([])}
-                        className="p-1 text-sky-200 hover:text-white cursor-pointer"
-                        title="Clear Cart"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={sendingGift || !giftFriendId || profile.vbucks < giftTotal}
-                        onClick={handleDispatchGift}
-                        className="rounded-md bg-[#FACC15] text-[#04245C] px-2.5 py-1 font-display text-xs font-black uppercase cursor-pointer disabled:opacity-50"
-                      >
-                        {sendingGift ? 'Sending...' : 'Send Gift'}
-                      </button>
-                    </>
-                  )}
-                </div>
-                {giftStatus && (
-                  <div className="w-full text-[#FACC15] font-semibold">{giftStatus}</div>
-                )}
               </div>
             )}
 
@@ -935,6 +757,15 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
                               className="w-8 h-8 drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
                               style={{ color: item.accent === '#111827' ? '#FFFFFF' : item.accent }}
                             />
+                          ) : item.kind === 'loading_screen' ? (
+                            <div
+                              className="w-full h-10 rounded-md border border-white/40 shadow-inner flex items-center justify-center mb-0.5"
+                              style={{
+                                background: `linear-gradient(135deg, ${item.accent} 0%, ${item.secondary ?? '#0F172A'} 100%)`,
+                              }}
+                            >
+                              <ImageIcon className="w-5 h-5 text-white drop-shadow" />
+                            </div>
                           ) : item.kind === 'backbling' ? (
                             <Backpack
                               className="w-8 h-8 drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
@@ -957,15 +788,10 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
                         </div>
                       )}
 
-                      {/* Top-right favorite heart / lock badge */}
+                      {/* Top-right favorite heart */}
                       {fav && (
                         <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-white text-[#04245C] flex items-center justify-center shadow">
                           <Heart className="w-2.5 h-2.5 fill-current text-rose-500" />
-                        </span>
-                      )}
-                      {!owned && !fav && (
-                        <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-black/55 text-white flex items-center justify-center">
-                          <Lock className="w-3 h-3" />
                         </span>
                       )}
 
@@ -976,21 +802,11 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
                         </span>
                       )}
 
-                      {/* Shop price pill */}
-                      {subTab === 'shop' && !owned && item.price > 0 && (
-                        <span className="absolute bottom-1 left-1 right-1 rounded bg-black/65 px-1 py-0.5 text-[9px] font-mono-tabular font-black text-[#FACC15] truncate">
-                          {item.price.toLocaleString()} V
-                        </span>
-                      )}
-
                       {/* Bottom name strip on hover / selection */}
-                      {item.skinId && (subTab !== 'shop' || owned) && (
+                      {item.skinId && (
                         <span className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent pt-3 pb-1 px-1.5 text-[9px] font-display font-black uppercase tracking-wide text-white text-left truncate opacity-0 group-hover:opacity-100 transition-opacity">
                           {item.name}
                         </span>
-                      )}
-                      {!item.skinId && !owned && subTab === 'shop' && (
-                        <span className="sr-only">{item.name}</span>
                       )}
                     </button>
                   );
@@ -998,8 +814,22 @@ export const RigWorkshopModal: React.FC<RigWorkshopModalProps> = ({
               </div>
 
               {filteredTiles.length === 0 && (
-                <div className="rounded-xl bg-[#031B4B]/55 border border-white/15 p-8 text-center text-sky-100 text-sm font-semibold">
-                  No cosmetics match your search or filter.
+                <div className="rounded-xl bg-[#031B4B]/55 border border-white/15 p-8 text-center space-y-3">
+                  <div className="text-sky-100 text-sm font-semibold">
+                    {searchQuery.trim()
+                      ? `No owned ${headingByTab[subTab].toLowerCase()} match "${searchQuery}".`
+                      : `You only see owned items here. Unlock more ${headingByTab[subTab].toLowerCase()} in the Item Shop or Battle Pass!`}
+                  </div>
+                  {onOpenShop && (
+                    <button
+                      type="button"
+                      onClick={onOpenShop}
+                      className="rounded-full bg-[#FACC15] hover:bg-[#FDE047] text-[#04245C] px-4 py-1.5 font-display text-xs font-black italic uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer shadow"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5" />
+                      BROWSE ITEM SHOP
+                    </button>
+                  )}
                 </div>
               )}
             </div>

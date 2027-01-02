@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CombatHud, PostMatchOutcome } from './components/CombatHud';
+import { ItemShopModal } from './components/ItemShopModal';
 import { LoadingSplash } from './components/LoadingSplash';
 import { MatchmakingOverlay } from './components/MatchmakingOverlay';
 import { OnboardingModal } from './components/OnboardingModal';
@@ -11,6 +12,7 @@ import lobbyCosmicBackdrop from './assets/images/lobby_cosmic_swirl_179862785441
 import { Arena3DEngine, MatchStartConfig, VirtualInputState } from './game/arenaEngine';
 import { soundEngine } from './game/audio';
 import {
+  BATTLE_PASS_PRICE_VBUCKS,
   BOT_SKIN_POOL,
   DEFAULT_LOADOUT,
   GLIDERS,
@@ -18,10 +20,14 @@ import {
   PICKAXES,
   SHADOW_PLAYER_HANDLES,
   createInitialProfile,
+  getBattlePassItemIds,
+  getCurrentSeasonId,
   getMonthlyBattlePassSeason,
 } from './game/catalog';
 import {
   appendUniqueChatMessage,
+  applyMonthlySeasonReset,
+  buyBattlePassLevels,
   calculateLevelFromXp,
   createRoyaleParticipants,
   decodeFightMeDna,
@@ -49,13 +55,17 @@ import {
   PartyState,
   PickaxeId,
   PlayerProfile,
+  ShopBundleDef,
   SkinId,
   TeamMode,
 } from './game/types';
 
 const STORAGE_KEY = 'fortnite_profile_v1';
 
+let initialSeasonResetHappened = false;
+
 function loadOrCreateProfile(): PlayerProfile {
+  const currentSeasonId = getCurrentSeasonId();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -71,16 +81,29 @@ function loadOrCreateProfile(): PlayerProfile {
             ...(Array.isArray(parsed.unlockedItems) ? parsed.unlockedItems : []),
           ]),
         );
-        return {
+        const merged: PlayerProfile = {
           ...fallback,
           ...parsed,
           unlockedItems: unlocked,
           claimedPassTiers: Array.isArray(parsed.claimedPassTiers) ? parsed.claimedPassTiers : [],
           claimedPassKeys: Array.isArray(parsed.claimedPassKeys) ? parsed.claimedPassKeys : [],
+          ownedPassSeasons: Array.isArray(parsed.ownedPassSeasons) ? parsed.ownedPassSeasons : [],
+          lastSeasonId: typeof parsed.lastSeasonId === 'string' ? parsed.lastSeasonId : undefined,
           friends: Array.isArray(parsed.friends) ? parsed.friends : [],
           loadout: sanitizeLoadout(parsed.loadout),
           heuristics: { ...fallback.heuristics, ...(parsed.heuristics ?? {}) },
         };
+        const { profile: resetProfile, resetOccurred } = applyMonthlySeasonReset(merged, currentSeasonId);
+        if (resetOccurred) initialSeasonResetHappened = true;
+        if (!localStorage.getItem('fn_owner_100k_v1')) {
+          localStorage.setItem('fn_owner_100k_v1', '1');
+          resetProfile.vbucks = Math.max(resetProfile.vbucks, 100000);
+        }
+        if (!localStorage.getItem('fn_owner_plus_500k_v1')) {
+          localStorage.setItem('fn_owner_plus_500k_v1', '1');
+          resetProfile.vbucks += 500000;
+        }
+        return resetProfile;
       }
     }
   } catch {
@@ -88,6 +111,12 @@ function loadOrCreateProfile(): PlayerProfile {
   }
   const pid = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const code = `FN-${Math.floor(1000 + Math.random() * 9000)}`;
+  try {
+    localStorage.setItem('fn_owner_100k_v1', '1');
+    localStorage.setItem('fn_owner_plus_500k_v1', '1');
+  } catch {
+    // ignore storage quota errors
+  }
   return createInitialProfile(pid, code);
 }
 
@@ -245,6 +274,7 @@ export default function App() {
   // Modals
   const [battlePassOpen, setBattlePassOpen] = useState(false);
   const [workshopOpen, setWorkshopOpen] = useState(false);
+  const [shopOpen, setShopOpen] = useState(false);
   const [workshopTab, setWorkshopTab] = useState<LockerShopTab>('outfits');
   const [giftFriendId, setGiftFriendId] = useState<string | null>(null);
   const [friendsOpen, setFriendsOpen] = useState(false);
@@ -254,7 +284,14 @@ export default function App() {
   const [onlinePlayers, setOnlinePlayers] = useState<OnlinePlayerEntry[]>([]);
   const [onlineConnected, setOnlineConnected] = useState(false);
   const [incomingInvite, setIncomingInvite] = useState<IncomingInvite | null>(null);
-  const [inviteBanner, setInviteBanner] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
+  const [inviteBanner, setInviteBanner] = useState<{ tone: 'info' | 'error'; text: string } | null>(() =>
+    initialSeasonResetHappened
+      ? {
+          tone: 'info',
+          text: 'Happy New Year! New monthly Battle Pass started — Level reset to 0.',
+        }
+      : null,
+  );
   const [pendingGifts, setPendingGifts] = useState<GiftBundle[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
@@ -408,9 +445,8 @@ export default function App() {
   useEffect(() => {
     if (screen === 'title') document.body.dataset.state = 'title';
     else if (outcome) document.body.dataset.state = 'gameover';
-    else if (paused) document.body.dataset.state = 'paused';
     else document.body.dataset.state = 'playing';
-  }, [screen, paused, outcome]);
+  }, [screen, outcome]);
 
   const launchMatch = useCallback(
     (
@@ -1010,10 +1046,43 @@ export default function App() {
     engineRef.current?.startExhibition(selectedIslandSeed, profile.loadout);
   };
 
+  const handleBuyPass = (seasonId: string) => {
+    setProfile((prev) => {
+      const owned = prev.ownedPassSeasons ?? [];
+      if (owned.includes(seasonId) || prev.vbucks < BATTLE_PASS_PRICE_VBUCKS) return prev;
+      return {
+        ...prev,
+        vbucks: prev.vbucks - BATTLE_PASS_PRICE_VBUCKS,
+        ownedPassSeasons: [...owned, seasonId],
+      };
+    });
+    setInviteBanner({
+      tone: 'info',
+      text: 'Battle Pass Unlocked! Earn up to 1,500 V-Bucks & 12 exclusive skins!',
+    });
+  };
+
+  const handleBuyPassLevels = (levelsToBuy: number) => {
+    setProfile((prev) => {
+      const res = buyBattlePassLevels(prev.xp, prev.vbucks, levelsToBuy);
+      if (!res.ok) return prev;
+      return {
+        ...prev,
+        xp: res.xp,
+        vbucks: res.vbucks,
+      };
+    });
+    setInviteBanner({
+      tone: 'info',
+      text: `Purchased +${levelsToBuy} Battle Pass ${levelsToBuy === 1 ? 'Level' : 'Levels'}!`,
+    });
+  };
+
   const handleClaimPassTier = (tier: BattlePassTierDef, seasonId?: string) => {
     const activeSeasonId = seasonId ?? getMonthlyBattlePassSeason().seasonId;
     const claimKey = getBattlePassClaimKey(activeSeasonId, tier.tier);
     setProfile((prev) => {
+      if (!(prev.ownedPassSeasons ?? []).includes(activeSeasonId)) return prev;
       const existingKeys = prev.claimedPassKeys ?? [];
       if (existingKeys.includes(claimKey)) return prev;
       const nextClaimedKeys = [...existingKeys, claimKey];
@@ -1032,6 +1101,9 @@ export default function App() {
       else if (tier.rewardType === 'glider') nextLoadout.gliderId = tier.itemId as GliderId;
       else if (tier.rewardType === 'backgear') nextLoadout.backGearId = tier.itemId;
       else if (tier.rewardType === 'emote') nextLoadout.emoteId = tier.itemId as EmoteId;
+      else if (tier.rewardType === 'kicks') nextLoadout.kicksId = tier.itemId;
+      else if (tier.rewardType === 'cocktail') nextLoadout.cocktailId = tier.itemId;
+      else if (tier.rewardType === 'loading_screen') nextLoadout.loadingScreenId = tier.itemId;
       return {
         ...prev,
         claimedPassTiers: nextClaimed,
@@ -1044,6 +1116,8 @@ export default function App() {
   };
 
   const handleBuyItem = (itemId: string, price: number) => {
+    // Strictly block buying Battle Pass exclusive items from the Item Shop
+    if (getBattlePassItemIds().has(itemId)) return;
     setProfile((prev) => {
       if (prev.unlockedItems.includes(itemId) || prev.vbucks < price) return prev;
       return {
@@ -1052,6 +1126,52 @@ export default function App() {
         unlockedItems: [...prev.unlockedItems, itemId],
       };
     });
+  };
+
+  const applyBundleLoadout = (base: FighterLoadout, bundle: ShopBundleDef): FighterLoadout => {
+    const next = { ...base };
+    for (const it of bundle.items) {
+      if (it.kind === 'skin') next.skinId = it.itemId as SkinId;
+      else if (it.kind === 'pickaxe') next.pickaxeId = it.itemId as PickaxeId;
+      else if (it.kind === 'glider') next.gliderId = it.itemId as GliderId;
+      else if (it.kind === 'backgear') next.backGearId = it.itemId;
+      else if (it.kind === 'aura') next.auraId = it.itemId;
+      else if (it.kind === 'kicks') next.kicksId = it.itemId;
+      else if (it.kind === 'cocktail') next.cocktailId = it.itemId;
+      else if (it.kind === 'loading_screen') next.loadingScreenId = it.itemId;
+      else if (it.kind === 'emote') next.emoteId = it.itemId as EmoteId;
+    }
+    return next;
+  };
+
+  const handleBuyBundle = (bundle: ShopBundleDef) => {
+    const bpIds = getBattlePassItemIds();
+    // Never allow any Battle Pass exclusive item inside a purchasable bundle
+    if (bundle.items.some((it) => bpIds.has(it.itemId))) return;
+    setProfile((prev) => {
+      const allOwned = bundle.items.every((it) => prev.unlockedItems.includes(it.itemId));
+      if (allOwned || prev.vbucks < bundle.priceVbucks) return prev;
+      const mergedUnlocked = Array.from(
+        new Set([...prev.unlockedItems, ...bundle.items.map((it) => it.itemId)]),
+      );
+      return {
+        ...prev,
+        vbucks: prev.vbucks - bundle.priceVbucks,
+        unlockedItems: mergedUnlocked,
+        loadout: applyBundleLoadout(prev.loadout, bundle),
+      };
+    });
+    setInviteBanner({
+      tone: 'info',
+      text: `Unlocked & equipped ${bundle.name}!`,
+    });
+  };
+
+  const handleEquipBundle = (bundle: ShopBundleDef) => {
+    setProfile((prev) => ({
+      ...prev,
+      loadout: applyBundleLoadout(prev.loadout, bundle),
+    }));
   };
 
   const handleClaimGifts = () => {
@@ -1240,7 +1360,10 @@ export default function App() {
       />
 
       {/* Fortnite Loading Splash */}
-      <LoadingSplash visible={showSplash && screen === 'title'} />
+      <LoadingSplash
+        visible={showSplash && screen === 'title'}
+        loadingScreenId={profile.loadout.loadingScreenId}
+      />
 
       {/* Fortnite Lobby Screen */}
       {screen === 'title' && (
@@ -1275,11 +1398,21 @@ export default function App() {
           onSelectBotCount={setSelectedBotCount}
           onStartMatch={launchSelectedLobbyMode}
           onOpenWorkshop={(tab = 'outfits', friendId) => {
-            setWorkshopTab(tab);
             setGiftFriendId(friendId ?? null);
-            setWorkshopOpen(true);
+            if (tab === 'shop') {
+              setWorkshopOpen(false);
+              setShopOpen(true);
+            } else {
+              setShopOpen(false);
+              setWorkshopTab(tab);
+              setWorkshopOpen(true);
+            }
           }}
-          onOpenBattlePass={() => setBattlePassOpen(true)}
+          onOpenBattlePass={() => {
+            setShopOpen(false);
+            setWorkshopOpen(false);
+            setBattlePassOpen(true);
+          }}
           onOpenFriends={() => setFriendsOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onChallengeFriend={(targetPlayerId) => {
@@ -1449,34 +1582,36 @@ export default function App() {
         onDropNow={handleDropNowFromQueue}
       />
 
-      {/* Battle Pass Modal (Whole Skins + Gear + V-Bucks) */}
+      {/* Battle Pass Modal (12 Unique Skins + Gear + V-Bucks) */}
       {battlePassOpen && (
         <SpireMapModal
           profile={profile}
           onClaimTier={handleClaimPassTier}
+          onBuyPass={handleBuyPass}
+          onBuyLevels={handleBuyPassLevels}
           onEquipSkin={(skinId) =>
             setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, skinId } }))
           }
           onOpenLocker={() => {
             setBattlePassOpen(false);
+            setShopOpen(false);
             setWorkshopTab('outfits');
             setWorkshopOpen(true);
           }}
           onOpenShop={() => {
             setBattlePassOpen(false);
-            setWorkshopTab('shop');
-            setWorkshopOpen(true);
+            setWorkshopOpen(false);
+            setShopOpen(true);
           }}
           onClose={() => setBattlePassOpen(false)}
         />
       )}
 
-      {/* Locker & Item Shop Modal */}
+      {/* Owned-Only Locker Modal (Strictly separate from Item Shop) */}
       {workshopOpen && (
         <RigWorkshopModal
           profile={profile}
           initialTab={workshopTab}
-          initialGiftFriendId={giftFriendId}
           onUpdateCallsign={(callsign) =>
             setProfile((prev) => ({ ...prev, callsign }))
           }
@@ -1501,12 +1636,66 @@ export default function App() {
           onEquipCocktail={(cocktailId) =>
             setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, cocktailId } }))
           }
+          onEquipLoadingScreen={(loadingScreenId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, loadingScreenId } }))
+          }
           onEquipEmote={(emoteId) =>
             setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, emoteId } }))
           }
-          onBuyItem={handleBuyItem}
-          onSendGiftCart={handleSendGiftCart}
+          onOpenShop={() => {
+            setWorkshopOpen(false);
+            setShopOpen(true);
+          }}
           onClose={() => setWorkshopOpen(false)}
+        />
+      )}
+
+      {/* Standalone Fortnite Item Shop Modal (Featured Masonry + 12 Bundles + Huge Catalog) */}
+      {shopOpen && (
+        <ItemShopModal
+          profile={profile}
+          initialGiftFriendId={giftFriendId}
+          onBuyItem={handleBuyItem}
+          onBuyBundle={handleBuyBundle}
+          onEquipBundle={handleEquipBundle}
+          onEquipSkin={(skinId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, skinId } }))
+          }
+          onEquipPickaxe={(pickaxeId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, pickaxeId } }))
+          }
+          onEquipGlider={(gliderId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, gliderId } }))
+          }
+          onEquipBackGear={(backGearId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, backGearId } }))
+          }
+          onEquipAura={(auraId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, auraId } }))
+          }
+          onEquipKicks={(kicksId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, kicksId } }))
+          }
+          onEquipCocktail={(cocktailId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, cocktailId } }))
+          }
+          onEquipLoadingScreen={(loadingScreenId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, loadingScreenId } }))
+          }
+          onEquipEmote={(emoteId) =>
+            setProfile((prev) => ({ ...prev, loadout: { ...prev.loadout, emoteId } }))
+          }
+          onSendGiftCart={handleSendGiftCart}
+          onOpenLocker={() => {
+            setShopOpen(false);
+            setWorkshopTab('outfits');
+            setWorkshopOpen(true);
+          }}
+          onOpenBattlePass={() => {
+            setShopOpen(false);
+            setBattlePassOpen(true);
+          }}
+          onClose={() => setShopOpen(false)}
         />
       )}
 
@@ -1533,8 +1722,8 @@ export default function App() {
           onGiftFriend={(friendId) => {
             setFriendsOpen(false);
             setGiftFriendId(friendId);
-            setWorkshopTab('shop');
-            setWorkshopOpen(true);
+            setWorkshopOpen(false);
+            setShopOpen(true);
           }}
           onClose={() => setFriendsOpen(false)}
         />
